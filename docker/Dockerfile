@@ -23,14 +23,24 @@ RUN npm run build
 
 # ---- prod-deps: runtime dependencies only ----------------------------------
 FROM ${NODE_IMAGE} AS prod-deps
+ARG TARGETARCH
 WORKDIR /app
 COPY package.json package-lock.json .npmrc ./
-RUN npm ci --omit=dev && npm cache clean --force
+# The embedding runtime ships binaries for every OS and architecture plus GPU providers (about 550 MB).
+# Keep only the CPU library for this image's architecture.
+ENV ONNXRUNTIME_NODE_INSTALL_CUDA=skip
+RUN npm ci --omit=dev && npm cache clean --force \
+ && cd node_modules/onnxruntime-node/bin/napi-v* \
+ && rm -rf darwin win32 \
+ && case "${TARGETARCH}" in amd64) rm -rf linux/arm64 ;; arm64) rm -rf linux/x64 ;; esac \
+ && rm -f linux/*/libonnxruntime_providers_cuda.so linux/*/libonnxruntime_providers_tensorrt.so
 
 # ---- embedder: bake the local embedding model (BGE-small, 384 dims) --------
 FROM prod-deps AS embedder
 COPY --from=build /app/dist ./dist
-RUN node dist/main.js warm-embedder --cache-dir /opt/fastembed
+# The download creates owner-only directories; the service runs as another user, so open them for reading.
+RUN node dist/main.js warm-embedder --cache-dir /opt/fastembed \
+ && chmod -R a+rX /opt/fastembed
 
 # ---- llama: build llama-server on the same Debian release as the runtime ---
 FROM ${DEBIAN_IMAGE} AS llama
