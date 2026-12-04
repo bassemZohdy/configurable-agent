@@ -68,6 +68,18 @@ describe("OpenAiCompatibleProvider constructor", () => {
     expect(() => provider({ requestTimeoutMs: 0 })).toThrow(RangeError);
   });
 
+  it("rejects a base URL with userinfo and tells the caller to use apiKey", () => {
+    const attempt = () => provider({ baseUrl: "https://user:CREDSECRET@llm.test/v1" });
+    expect(attempt).toThrow(RangeError);
+    expect(attempt).toThrow(/apiKey/);
+    try {
+      attempt();
+    } catch (err) {
+      expect(String(err)).not.toContain("CREDSECRET");
+      expect((err as Error).stack ?? "").not.toContain("CREDSECRET");
+    }
+  });
+
   it("rejects an invalid base URL without echoing it", () => {
     expect(() => provider({ baseUrl: "not a url user:pw@" })).toThrow(RangeError);
     expect(() => provider({ baseUrl: "not a url user:pw@" })).not.toThrow(/user:pw/);
@@ -346,5 +358,57 @@ describe("health", () => {
   it("rejects when the server is down", async () => {
     fake.setDown(true);
     await expect(provider().health()).rejects.toBeInstanceOf(LlmHttpError);
+  });
+});
+
+describe("error sanitisation", () => {
+  const TOKEN = "QUERYTOKEN-4471";
+  const KEY = "sk-KEY-LITERAL-9920";
+  const leakyUrl = `https://gw.test/v1/chat/completions?access_token=${TOKEN}&api_key=${KEY}`;
+
+  /**
+   * Builds a provider whose fetch rejects with an error that echoes the URL and the key.
+   * @returns the provider under test
+   */
+  function leakingProvider(): OpenAiCompatibleProvider {
+    const fetchImpl = (async () => {
+      throw new TypeError(`fetch failed for ${leakyUrl} using ${KEY}`);
+    }) as unknown as typeof fetch;
+    return provider({ baseUrl: "https://gw.test/v1", apiKey: KEY, fetch: fetchImpl });
+  }
+
+  it("keeps the URL secrets and the api key out of the error message, string and stack", async () => {
+    const err = await leakingProvider()
+      .chat(USER_REQUEST)
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(LlmHttpError);
+    const text = [(err as Error).message, String(err), (err as Error).stack ?? ""].join("\n");
+    expect(text).not.toContain(TOKEN);
+    expect(text).not.toContain(KEY);
+    expect((err as LlmHttpError).message).toContain("network error");
+    expect((err as LlmHttpError).retryable).toBe(true);
+  });
+
+  it("keeps the cause free of the secrets too", async () => {
+    const err = (await leakingProvider()
+      .chat(USER_REQUEST)
+      .catch((e: unknown) => e)) as LlmHttpError;
+    const cause = String((err.cause as Error).message);
+    expect(cause).not.toContain(TOKEN);
+    expect(cause).not.toContain(KEY);
+  });
+
+  it("masks the api key echoed by a malformed response body", async () => {
+    const fetchImpl = (async () =>
+      new Response(`oops ${KEY} not json`, {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      })) as unknown as typeof fetch;
+    const err = await provider({ apiKey: KEY, fetch: fetchImpl })
+      .chat(USER_REQUEST)
+      .catch((e: unknown) => e);
+    expect(String(err)).not.toContain(KEY);
+    expect(String(err)).not.toContain("sk-KE");
+    expect(String(err)).toContain("malformed response: body is not JSON");
   });
 });

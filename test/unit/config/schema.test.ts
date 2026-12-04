@@ -111,6 +111,44 @@ describe("ConfigSchema strictness and value checks", () => {
   });
 });
 
+describe("endpoint baseUrl credentials", () => {
+  const withUrl = (baseUrl: string) => ({
+    ...minimal,
+    llm: { mode: "api", primary: { baseUrl, model: "m", apiKey: "k" } },
+  });
+
+  it("rejects userinfo in llm.primary.baseUrl and names apiKey as the fix", () => {
+    const result = ConfigSchema.safeParse(withUrl("https://user:CRED-LEAK-1@llm.test/v1"));
+    expect(result.success).toBe(false);
+    expect(JSON.stringify(result.error?.issues ?? [])).not.toContain("CRED-LEAK-1");
+    expect(result.error?.issues.some((issue) => issue.message.includes("apiKey"))).toBe(true);
+  });
+
+  it("rejects userinfo in llm.secondary.baseUrl", () => {
+    const result = ConfigSchema.safeParse({
+      ...minimal,
+      llm: {
+        mode: "api",
+        primary: { baseUrl: "https://a.test/v1", model: "m" },
+        secondary: { baseUrl: "https://tok@b.test/v1", model: "m" },
+      },
+    });
+    expect(result.success).toBe(false);
+  });
+
+  it("rejects userinfo in embeddings.api.baseUrl", () => {
+    const result = ConfigSchema.safeParse({
+      ...minimal,
+      embeddings: { api: { baseUrl: "https://u:p@e.test/v1", model: "m" } },
+    });
+    expect(result.success).toBe(false);
+  });
+
+  it("accepts an endpoint URL without userinfo", () => {
+    expect(ConfigSchema.safeParse(withUrl("https://llm.test/v1")).success).toBe(true);
+  });
+});
+
 describe("loadConfig cross-field rules", () => {
   it("reports duplicate source ids in one error", () => {
     const file = JSON.stringify({

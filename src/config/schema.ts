@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { hasUserinfo } from "../core/mask.js";
 
 /** The only configuration schema version this build understands. */
 export const SCHEMA_VERSION = 1;
@@ -45,6 +46,10 @@ const NON_NEGATIVE = z.int().nonnegative();
 const PORT = z.int().min(1).max(65535);
 const NON_EMPTY = z.string().min(1);
 const URL_VALUE = z.url();
+/** Model endpoint URL. Credentials belong in `apiKey`, never in the URL. */
+const ENDPOINT_URL = URL_VALUE.refine((value) => !hasUserinfo(value), {
+  message: "must not contain credentials; set the key with apiKey instead",
+});
 const ID = z.string().regex(/^[A-Za-z0-9_-]+$/, "must use only letters, digits, '_' or '-'");
 const LOG_LEVEL = z.enum(["debug", "info", "warn", "error"]);
 const POSTGRES_URL = /^postgres(ql)?:\/\//;
@@ -98,7 +103,7 @@ function checkUniqueIds(items: readonly HasId[], ctx: z.RefinementCtx): void {
  */
 export function buildConfigSchema<S extends z.ZodType>(secret: S) {
   const endpoint = z.strictObject({
-    baseUrl: URL_VALUE,
+    baseUrl: ENDPOINT_URL,
     model: NON_EMPTY,
     apiKey: secret.optional(),
   });
@@ -181,7 +186,7 @@ export function buildConfigSchema<S extends z.ZodType>(secret: S) {
     .strictObject({
       api: z
         .strictObject({
-          baseUrl: URL_VALUE,
+          baseUrl: ENDPOINT_URL,
           model: NON_EMPTY,
           apiKey: secret.optional(),
           dimension: POSITIVE.optional(),

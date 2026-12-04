@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { formatResolvedConfig, loadConfig, redactConfig } from "../../../src/config/index.js";
+import { maskUrl } from "../../../src/config/redact.js";
+import { maskUrlsInText } from "../../../src/core/mask.js";
 import { fakeReadFile } from "./helpers.js";
 
 const SECRETS = {
@@ -17,7 +19,7 @@ function fixture() {
     argv: [],
     env: {
       AUTH_TOKEN: SECRETS.token,
-      LLM_API_BASE_URL: "https://user:basic-pass@llm.test/v1",
+      LLM_API_BASE_URL: "https://llm.test/v1",
       LLM_MODEL: "m",
       LLM_API_KEY: SECRETS.llmKey,
       LLM_SECONDARY_BASE_URL: "https://sec.test/v1",
@@ -46,7 +48,13 @@ describe("redactConfig", () => {
   });
 
   it("masks credentials inside URLs", () => {
-    const redacted = redactConfig(fixture().config);
+    const { config } = fixture();
+    // The schema rejects userinfo in llm baseUrls, so plant it on the resolved object.
+    if (config.llm.primary === undefined) {
+      throw new Error("fixture has no primary endpoint");
+    }
+    config.llm.primary.baseUrl = "https://user:basic-pass@llm.test/v1";
+    const redacted = redactConfig(config);
     expect(redacted.llm.primary?.baseUrl).toBe("https://***@llm.test/v1");
     expect(redacted.vectors?.url).toBe("postgresql://***@vec.test/v");
     expect(redacted.telemetry.otlpEndpoint).toBe("https://otel.test:4318");
@@ -56,7 +64,8 @@ describe("redactConfig", () => {
     const { config } = fixture();
     redactConfig(config);
     expect(config.auth.token).toBe(SECRETS.token);
-    expect(config.llm.primary?.baseUrl).toBe("https://user:basic-pass@llm.test/v1");
+    expect(config.llm.primary?.baseUrl).toBe("https://llm.test/v1");
+    expect(config.auth.token).toBe(SECRETS.token);
   });
 
   it("masks MCP env values and keeps their names", () => {
@@ -81,7 +90,6 @@ describe("formatResolvedConfig", () => {
     for (const value of Object.values(SECRETS)) {
       expect(output).not.toContain(value);
     }
-    expect(output).not.toContain("basic-pass");
     expect(output).not.toContain("vec-pass-XYZ");
   });
 
@@ -91,5 +99,151 @@ describe("formatResolvedConfig", () => {
     expect(first).toBe(formatResolvedConfig(config));
     expect(JSON.parse(first)).toEqual(redactConfig(config));
     expect(first).toContain("\n  ");
+  });
+});
+
+describe("maskUrl", () => {
+  it("masks a password that contains @, / and : and keeps host, port and path", () => {
+    expect(maskUrl("https://user:p%40ss%2Fw:rd@host.test:8443/v1/x")).toBe(
+      "https://***@host.test:8443/v1/x",
+    );
+  });
+
+  it("masks a raw, unencoded @ and : inside the password", () => {
+    expect(maskUrl("https://user:pa@ss:w@host.test/path")).toBe("https://***@host.test/path");
+  });
+
+  it("fails closed when a raw / leaves an @ in the remainder of the URL", () => {
+    expect(maskUrl("postgres://u:p@ss/w:rd@db:5432/agent")).toBe("postgres://***");
+    expect(maskUrl("https://u:p@ss/w@x")).toBe("https://***");
+  });
+
+  it("keeps a normal URL with credentials readable", () => {
+    expect(maskUrl("https://u:tok@h/x")).toBe("https://***@h/x");
+  });
+
+  it("fails closed on the same raw-slash input embedded in free text", () => {
+    expect(maskUrlsInText("connect postgres://u:p@ss/w:rd@db:5432/agent now")).toBe(
+      "connect postgres://*** now",
+    );
+  });
+
+  it("fails closed on a raw / in the password, which the parser reads as a bad port", () => {
+    expect(maskUrl("https://user:pa/ss@host.test/path")).toBe("***");
+  });
+
+  it("masks a username without a password", () => {
+    expect(maskUrl("https://ghp_TOKEN@github.com/org/repo.git")).toBe(
+      "https://***@github.com/org/repo.git",
+    );
+  });
+
+  it("masks the value of query parameters whose names look secret", () => {
+    const masked = maskUrl("libsql://host?authToken=abc");
+    expect(masked).not.toContain("abc");
+    expect(masked).toBe("libsql://host?authToken=***");
+  });
+
+  it("masks api_key, password, secret and X-Amz-Signature query values", () => {
+    const masked = maskUrl(
+      "https://s3.test/o?api_key=k1&password=p1&client_secret=s1&X-Amz-Signature=sig1&sig=s2&page=3",
+    );
+    for (const secret of ["k1", "p1", "s1", "sig1", "s2"]) {
+      expect(masked).not.toContain(`=${secret}`);
+    }
+    expect(masked).toContain("page=3");
+  });
+
+  it("keeps URLs without credentials or secret parameters unchanged", () => {
+    expect(maskUrl("https://otel.test:4318")).toBe("https://otel.test:4318");
+    expect(maskUrl("https://host.test/v1?page=2")).toBe("https://host.test/v1?page=2");
+  });
+
+  it("returns *** for an unparsable value that contains @", () => {
+    expect(maskUrl("not a url user:pw@host")).toBe("***");
+    expect(maskUrl("::bad://user:pw@host")).toBe("***");
+  });
+
+  it("returns *** for an unparsable value that contains ://", () => {
+    expect(maskUrl("https://[broken")).toBe("***");
+  });
+
+  it("leaves file: URLs and plain paths unchanged", () => {
+    expect(maskUrl("file:/data/agent.db")).toBe("file:/data/agent.db");
+    expect(maskUrl("/data/agent.db")).toBe("/data/agent.db");
+    expect(maskUrl("./relative/path.db")).toBe("./relative/path.db");
+  });
+});
+
+describe("redactConfig URL coverage", () => {
+  it("never prints credentials embedded in a skill registry URL", () => {
+    const { config } = loadConfig({
+      argv: ["--config", "/c.json"],
+      env: { AUTH_DISABLED: "true" },
+      readFile: fakeReadFile({
+        "/c.json": JSON.stringify({
+          schemaVersion: 1,
+          skills: {
+            registries: [
+              {
+                id: "org",
+                url: "https://user:ghp_REGSECRET123@github.com/org/repo.git",
+                ref: "main",
+              },
+            ],
+          },
+        }),
+      }),
+    });
+    const output = formatResolvedConfig(config);
+    expect(output).not.toContain("ghp_REGSECRET123");
+    expect(output).not.toContain("user:");
+    expect(output).toContain("https://***@github.com/org/repo.git");
+  });
+
+  it("masks every URL-typed string leaf, including fields added later", () => {
+    const { config } = fixture();
+    const planted = "PLANTED-cred-7781";
+    const withCreds = (url: string) => url.replace("https://", `https://u:${planted}@`);
+    const mutable = config as unknown as Record<string, unknown>;
+    const { primary, secondary } = config.llm;
+    const embeddingApi = config.embeddings?.api;
+    if (primary === undefined || secondary === undefined) {
+      throw new Error("fixture is missing an endpoint");
+    }
+    mutable.extraEndpoint = { callback: withCreds("https://cb.test/hook") };
+    mutable.extraList = [`postgres://p:${planted}@x.test/db`];
+    primary.baseUrl = withCreds("https://llm.test/v1");
+    secondary.baseUrl = withCreds("https://sec.test/v1");
+    if (embeddingApi !== undefined) {
+      embeddingApi.baseUrl = withCreds("https://emb.test/v1");
+    }
+    config.vectors = { url: withCreds("https://vec.test/v") };
+    config.telemetry.otlpEndpoint = withCreds("https://otel.test:4318");
+    config.rag.sources.push({ id: "web", type: "url", url: withCreds("https://docs.test/a") });
+    config.skills.registries.push({
+      id: "gh",
+      url: withCreds("https://git.test/o/r.git"),
+      ref: "main",
+    });
+    config.tools.mcp.push({
+      id: "remote",
+      url: withCreds("https://mcp.test/sse"),
+      timeoutMs: 30000,
+      breaker: { failureThreshold: 3, openMs: 30000 },
+    });
+    const output = formatResolvedConfig(config);
+    expect(output).not.toContain(planted);
+    expect(output).toContain("https://***@mcp.test/sse");
+    expect(output).toContain("https://***@git.test/o/r.git");
+  });
+
+  it("masks scp-like git remotes that carry userinfo", () => {
+    const { config } = fixture();
+    const mutable = config as unknown as Record<string, unknown>;
+    mutable.remote = "tok-SCP-9912@github.com:org/repo.git";
+    const output = formatResolvedConfig(config);
+    expect(output).not.toContain("tok-SCP-9912");
+    expect(output).toContain("***@github.com:org/repo.git");
   });
 });

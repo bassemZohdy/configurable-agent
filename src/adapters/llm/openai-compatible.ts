@@ -1,3 +1,4 @@
+import { hasUserinfo, MASK, maskUrlsInText } from "../../core/mask.js";
 import type {
   ChatChunk,
   ChatMessage,
@@ -40,10 +41,15 @@ export class LlmHttpError extends Error {
   readonly retryable: boolean;
   /** Identifier of the endpoint that failed. */
   readonly providerId: string;
+  /** Description of the failure without the provider prefix, with URLs already masked. */
+  readonly detail: string;
 
   /**
+   * URLs in the message are masked on construction. The provider also removes the api key
+   * from errors before they leave its public methods.
+   *
    * @param providerId Identifier of the endpoint.
-   * @param message Description of the failure. Must not contain credentials.
+   * @param message Description of the failure.
    * @param opts HTTP status, retryability and underlying cause.
    */
   constructor(
@@ -51,9 +57,11 @@ export class LlmHttpError extends Error {
     message: string,
     opts: { status?: number; retryable: boolean; cause?: unknown },
   ) {
-    super(`${providerId}: ${message}`, { cause: opts.cause });
+    const detail = maskUrlsInText(message);
+    super(`${providerId}: ${detail}`, { cause: opts.cause });
     this.name = "LlmHttpError";
     this.providerId = providerId;
+    this.detail = detail;
     this.status = opts.status;
     this.retryable = opts.retryable;
   }
@@ -81,7 +89,7 @@ export class OpenAiCompatibleProvider implements LlmProvider {
 
   /**
    * @param opts Endpoint address, models, credentials and timeout.
-   * @throws RangeError when an option is missing, the base URL is invalid or the timeout is not positive.
+   * @throws RangeError when an option is missing, the base URL is invalid or carries credentials, or the timeout is not positive.
    */
   constructor(opts: OpenAiCompatibleOptions) {
     requireText("id", opts.id);
@@ -94,6 +102,11 @@ export class OpenAiCompatibleProvider implements LlmProvider {
     }
     if (!isUrl(opts.baseUrl)) {
       throw new RangeError(`baseUrl of ${opts.id} is not a valid URL`);
+    }
+    if (hasUserinfo(opts.baseUrl)) {
+      throw new RangeError(
+        `baseUrl of ${opts.id} must not contain credentials; pass the key via apiKey instead`,
+      );
     }
     this.id = opts.id;
     this.model = opts.model;
@@ -113,13 +126,17 @@ export class OpenAiCompatibleProvider implements LlmProvider {
    * @throws The abort reason when the caller aborts.
    */
   async chat(req: ChatRequest): Promise<ChatResponse> {
-    const json = await this.postJson(
-      "/chat/completions",
-      { ...chatFields(this.model, req), stream: false },
-      req.signal,
-      "chat",
-    );
-    return parseChatResponse(this.id, json);
+    try {
+      const json = await this.postJson(
+        "/chat/completions",
+        { ...chatFields(this.model, req), stream: false },
+        req.signal,
+        "chat",
+      );
+      return parseChatResponse(this.id, json);
+    } catch (err) {
+      throw this.sanitize(err);
+    }
   }
 
   /**
@@ -131,6 +148,19 @@ export class OpenAiCompatibleProvider implements LlmProvider {
    * @throws The abort reason when the caller aborts.
    */
   async *chatStream(req: ChatRequest): AsyncGenerator<ChatChunk> {
+    try {
+      yield* this.streamChunks(req);
+    } catch (err) {
+      throw this.sanitize(err);
+    }
+  }
+
+  /**
+   * Reads the streamed completion. {@link chatStream} sanitises what this throws.
+   * @param req Conversation, tools and sampling options.
+   * @yields Text and tool-call deltas, then one finish chunk.
+   */
+  private async *streamChunks(req: ChatRequest): AsyncGenerator<ChatChunk> {
     const body = {
       ...chatFields(this.model, req),
       stream: true,
@@ -187,13 +217,17 @@ export class OpenAiCompatibleProvider implements LlmProvider {
     if (texts.length === 0) {
       return [];
     }
-    const json = await this.postJson(
-      "/embeddings",
-      { model: this.embeddingModel, input: texts },
-      signal,
-      "embeddings",
-    );
-    return parseEmbeddings(this.id, json, texts.length);
+    try {
+      const json = await this.postJson(
+        "/embeddings",
+        { model: this.embeddingModel, input: texts },
+        signal,
+        "embeddings",
+      );
+      return parseEmbeddings(this.id, json, texts.length);
+    } catch (err) {
+      throw this.sanitize(err);
+    }
   }
 
   /**
@@ -202,15 +236,46 @@ export class OpenAiCompatibleProvider implements LlmProvider {
    * @throws LlmHttpError when the endpoint does not answer with a 2xx status.
    */
   async health(signal?: AbortSignal): Promise<void> {
-    await this.run("health", signal, async (sigForFetch) => {
-      const res = await this.fetchImpl(this.url("/models"), {
-        method: "GET",
-        headers: this.headers("application/json"),
-        signal: sigForFetch,
+    try {
+      await this.run("health", signal, async (sigForFetch) => {
+        const res = await this.fetchImpl(this.url("/models"), {
+          method: "GET",
+          headers: this.headers("application/json"),
+          signal: sigForFetch,
+        });
+        await assertOk(this.id, res);
+        await res.body?.cancel().catch(() => undefined);
       });
-      await assertOk(this.id, res);
-      await res.body?.cancel().catch(() => undefined);
+    } catch (err) {
+      throw this.sanitize(err);
+    }
+  }
+
+  /**
+   * Removes the api key from an error before it leaves the provider. URLs were already
+   * masked when the {@link LlmHttpError} was built. Other errors pass through unchanged.
+   * @param err Thrown value.
+   * @returns A copy of the error without the api key, or the original value.
+   */
+  private sanitize(err: unknown): unknown {
+    if (!(err instanceof LlmHttpError)) {
+      return err;
+    }
+    return new LlmHttpError(this.id, this.clean(err.detail), {
+      status: err.status,
+      retryable: err.retryable,
+      cause: err.cause instanceof Error ? new Error(this.clean(err.cause.message)) : undefined,
     });
+  }
+
+  /**
+   * Masks URLs and replaces every literal occurrence of the api key.
+   * @param text Text that may echo a URL or the key.
+   * @returns The cleaned text.
+   */
+  private clean(text: string): string {
+    const withoutKey = this.apiKey ? text.split(this.apiKey).join(MASK) : text;
+    return maskUrlsInText(withoutKey);
   }
 
   private url(path: string): string {
@@ -361,7 +426,8 @@ function describeCause(err: unknown): string {
 }
 
 /**
- * Parses JSON text from an endpoint.
+ * Parses JSON text from an endpoint. The parser's own message is not used because it
+ * quotes part of the body, which may echo credentials.
  * @param providerId Endpoint identifier.
  * @param text Response text.
  * @returns Parsed value.
@@ -370,8 +436,8 @@ function describeCause(err: unknown): string {
 function parseJson(providerId: string, text: string): unknown {
   try {
     return JSON.parse(text) as unknown;
-  } catch (err) {
-    throw malformed(providerId, `body is not JSON (${describeCause(err)})`);
+  } catch {
+    throw malformed(providerId, "body is not JSON");
   }
 }
 
