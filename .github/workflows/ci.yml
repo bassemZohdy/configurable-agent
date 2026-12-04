@@ -1,0 +1,23 @@
+name: ci
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run test:coverage
+      # Integration suites start Postgres (pgvector) through testcontainers; Docker is preinstalled.
+      - run: npm run build
+      - run: npm run test:integration

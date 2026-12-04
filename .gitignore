@@ -1,0 +1,13 @@
+node_modules
+dist
+coverage
+.mastra
+.env
+.env.*
+!.env.example
+*.db
+*.db-*
+data/
+.remember/
+.claude/settings.local.json
+.DS_Store
