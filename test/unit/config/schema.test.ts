@@ -28,7 +28,7 @@ describe("ConfigSchema defaults", () => {
     expect(parsed.llm.breaker).toEqual({ failureThreshold: 5, openMs: 30000 });
     expect(parsed.llm.probe).toEqual({ intervalMs: 15000, healthyThreshold: 2 });
     expect(parsed.llm.requestTimeoutMs).toBe(60000);
-    expect(parsed.embeddings).toBeUndefined();
+    expect(parsed.embeddings).toEqual({ local: { cacheDir: "/opt/fastembed" } });
     expect(parsed.state).toEqual({ dataDir: "/data" });
     expect(parsed.vectors).toBeUndefined();
     expect(parsed.rag).toEqual({

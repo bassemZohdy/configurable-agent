@@ -69,6 +69,7 @@ const ENV_BINDINGS: readonly EnvBinding[] = [
   { name: "EMBEDDINGS_API_BASE_URL", path: "embeddings.api.baseUrl", kind: "text" },
   { name: "EMBEDDINGS_API_KEY", path: "embeddings.api.apiKey", kind: "secret" },
   { name: "EMBEDDINGS_MODEL", path: "embeddings.api.model", kind: "text" },
+  { name: "EMBEDDINGS_CACHE_DIR", path: "embeddings.local.cacheDir", kind: "text" },
   { name: "DATABASE_URL", path: "state.databaseUrl", kind: "secret" },
   { name: "VECTOR_URL", path: "vectors.url", kind: "text" },
   { name: "SKILLS_DIRS", path: "skills.dirs", kind: "list" },

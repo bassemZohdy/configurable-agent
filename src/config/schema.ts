@@ -4,6 +4,9 @@ import { hasUserinfo } from "../core/mask.js";
 /** The only configuration schema version this build understands. */
 export const SCHEMA_VERSION = 1;
 
+/** Default directory for the local embedding model files (the slm and slim images warm it here). */
+export const DEFAULT_EMBEDDINGS_CACHE_DIR = "/opt/fastembed";
+
 /** Default agent instructions used when `agent.instructions` is not set. */
 export const DEFAULT_INSTRUCTIONS =
   "You are a helpful assistant. Answer accurately and concisely, and say so when you do not know.";
@@ -192,8 +195,11 @@ export function buildConfigSchema<S extends z.ZodType>(secret: S) {
           dimension: POSITIVE.optional(),
         })
         .optional(),
+      local: z
+        .strictObject({ cacheDir: NON_EMPTY.default(DEFAULT_EMBEDDINGS_CACHE_DIR) })
+        .prefault({}),
     })
-    .optional();
+    .prefault({});
 
   const state = z
     .strictObject({ databaseUrl: secret.optional(), dataDir: NON_EMPTY.default("/data") })

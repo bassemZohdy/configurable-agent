@@ -471,3 +471,16 @@ describe("secrets", () => {
     expect(error.message).not.toContain("hunter2");
   });
 });
+
+describe("embeddings.local.cacheDir", () => {
+  it("defaults to /opt/fastembed", () => {
+    expect(load([]).config.embeddings?.local.cacheDir).toBe("/opt/fastembed");
+  });
+
+  it("is set by EMBEDDINGS_CACHE_DIR and keeps the API embedder unset", () => {
+    const { config, sources } = load([], { EMBEDDINGS_CACHE_DIR: "/tmp/models" });
+    expect(config.embeddings?.local.cacheDir).toBe("/tmp/models");
+    expect(config.embeddings?.api).toBeUndefined();
+    expect(sources["embeddings.local.cacheDir"]).toBe("env");
+  });
+});
