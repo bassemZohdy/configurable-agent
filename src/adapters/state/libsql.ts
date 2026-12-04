@@ -1,7 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { accessSync, constants, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { type Client, createClient, type InValue } from "@libsql/client";
+import {
+  type Client,
+  createClient,
+  type InValue,
+  type Transaction,
+  type TransactionMode,
+} from "@libsql/client";
 import { LibSQLStore } from "@mastra/libsql";
 import type { SqlExecutor, SqlValue, StateStore } from "../../core/ports.js";
 import { StartupError } from "../../core/resilience.js";
@@ -49,7 +55,7 @@ export class LibsqlStateStore implements StateStore {
   private closed = false;
 
   /**
-   * Opens (or creates) the database file and configures WAL and the busy timeout.
+   * Opens (or creates) the database file with a busy timeout on every connection, and enables WAL.
    *
    * @param opts file location and optional lock timing
    * @throws StartupError with setting `state.dataDir` when the directory cannot be created or written
@@ -57,7 +63,12 @@ export class LibsqlStateStore implements StateStore {
   constructor(opts: LibsqlStateStoreOptions) {
     this.lockTtlMs = opts.lockTtlMs ?? DEFAULT_LOCK_TTL_MS;
     this.lockWaitMs = opts.lockWaitMs ?? DEFAULT_LOCK_WAIT_MS;
-    this.client = createClient({ url: resolveUrl(opts) });
+    // One connection, with calls queued behind open transactions (see `gateClient`). `timeout` is the
+    // busy timeout of that connection, which bounds the wait for another process. A PRAGMA would
+    // reach only the first connection of a pool, so it is not used.
+    this.client = gateClient(
+      createClient({ url: resolveUrl(opts), concurrency: 1, timeout: BUSY_TIMEOUT_MS }),
+    );
     this.ready = this.configure();
     // Failures surface from the first operation that awaits `ready`.
     this.ready.catch(() => undefined);
@@ -140,7 +151,6 @@ export class LibsqlStateStore implements StateStore {
   }
 
   private async configure(): Promise<void> {
-    await this.client.execute(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
     await this.client.execute("PRAGMA journal_mode = WAL");
   }
 
@@ -187,6 +197,83 @@ export class LibsqlStateStore implements StateStore {
       await new Promise((resolveSleep) => setTimeout(resolveSleep, LOCK_POLL_MS));
     }
   }
+}
+
+/** A pending holder of the gate: resolves once the previous holder released it. */
+class Gate {
+  private tail: Promise<void> = Promise.resolve();
+
+  /**
+   * Waits for every earlier holder, then takes the gate.
+   * @returns a function that releases the gate; calling it again has no effect
+   */
+  async enter(): Promise<() => void> {
+    const previous = this.tail;
+    let release: () => void = () => undefined;
+    this.tail = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await previous;
+    return release;
+  }
+}
+
+/**
+ * Queues client calls behind open transactions. An interactive transaction holds the client's only
+ * connection, so a call made meanwhile must wait for it rather than fail with TRANSACTION_ACTIVE or
+ * block the thread on SQLITE_BUSY. `transaction()` takes the gate until the transaction commits,
+ * rolls back or closes. Calls made through a transaction's own `execute` pass through unchanged.
+ * Callers must not issue client calls from inside their own open transaction.
+ *
+ * @param client the client to wrap
+ * @returns a client with the same interface
+ */
+function gateClient(client: Client): Client {
+  const gate = new Gate();
+  const gated = async <T>(run: () => Promise<T>): Promise<T> => {
+    const release = await gate.enter();
+    try {
+      return await run();
+    } finally {
+      release();
+    }
+  };
+  const transaction = async (mode?: TransactionMode) => {
+    const release = await gate.enter();
+    let tx: Transaction;
+    try {
+      tx = await client.transaction(mode);
+    } catch (err) {
+      release();
+      throw err;
+    }
+    return new Proxy(tx, {
+      get(target, prop) {
+        if (prop === "commit" || prop === "rollback" || prop === "close") {
+          return async (...args: unknown[]) => {
+            try {
+              return await (target[prop] as (...a: unknown[]) => unknown).apply(target, args);
+            } finally {
+              release();
+            }
+          };
+        }
+        const value = Reflect.get(target, prop) as unknown;
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+  };
+  return new Proxy(client, {
+    get(target, prop) {
+      if (prop === "execute" || prop === "batch" || prop === "executeMultiple") {
+        return (...args: unknown[]) =>
+          gated(() => (target[prop] as (...a: unknown[]) => Promise<unknown>).apply(target, args));
+      }
+      if (prop === "transaction") return transaction;
+      const value = Reflect.get(target, prop) as unknown;
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  }) as Client;
 }
 
 /**

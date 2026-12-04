@@ -15,7 +15,6 @@ import { Mastra } from "@mastra/core/mastra";
 import { createStep, createWorkflow } from "@mastra/core/workflows";
 import type { LibSQLStore } from "@mastra/libsql";
 import { z } from "zod";
-import { withBusyRetry } from "../adapters/state/busy-retry.js";
 import type { IdempotencyStore } from "../adapters/state/idempotency.js";
 import { maskUrlsInText } from "../core/mask.js";
 import type { AgentTool, ChatMessage, Logger, SqlExecutor, StateStore } from "../core/ports.js";
@@ -51,6 +50,8 @@ const RESPOND = "respond";
 const FINISH = "finish";
 /** Tool through which the model asks the person who started the run. */
 export const ASK_HUMAN = "ask_human";
+/** Default age, in milliseconds, after which a claim without a workflow run is orphaned. */
+const DEFAULT_CLAIM_GRACE_MS = 5_000;
 /** Seconds a caller should wait before retrying a refused start. */
 const RETRY_AFTER_SECONDS = 5;
 
@@ -104,6 +105,11 @@ export interface RunServiceDeps {
   recoveryScanIntervalMs?: number;
   /** How long a run must show no activity before recovery takes it. Default 2000. */
   recoveryGraceMs?: number;
+  /**
+   * How old a claim without a workflow run must be before it counts as orphaned and is started
+   * again. Must exceed the time a live start needs to create its workflow run. Default 5000.
+   */
+  claimGraceMs?: number;
   /** Clock in milliseconds since the epoch. Default `Date.now`. */
   now?: () => number;
   /** Test seam. */
@@ -319,6 +325,31 @@ async function readControls(state: SqlExecutor, runId: string): Promise<Controls
   };
 }
 
+/** Control columns of a claim. */
+interface ControlRow {
+  /** JSON of the messages the run was claimed with, or null when not recorded. */
+  input: string | null;
+  /** Why the claim cannot be started, or null. */
+  error: string | null;
+  /** ISO-8601 time of the claim or its last change. */
+  updated_at: string;
+}
+
+/**
+ * Reads the stored input of a claim.
+ * @param input JSON text, or null.
+ * @returns The conversation, or undefined when the input is missing or invalid.
+ */
+function parseStoredInput(input: string | null): ChatMessage[] | undefined {
+  if (input === null) return undefined;
+  try {
+    const parsed = MessagesSchema.safeParse(JSON.parse(input) as unknown);
+    return parsed.success ? parsed.data : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Statuses after which a run never changes again. */
 const FINAL_STATUSES = new Set(["success", "failed", "canceled", "tripwire", "bailed", "skipped"]);
 
@@ -414,7 +445,7 @@ export async function createRunService(deps: RunServiceDeps): Promise<RunService
     {
       agent: deps.agent,
       toolWrapper: deps.toolWrapper,
-      state: withBusyRetry(deps.state),
+      state: deps.state,
       aborts,
       hooks: deps.hooks ?? {},
     },
@@ -441,9 +472,12 @@ class RunServiceImpl implements RunService {
   private recovery: Promise<void> | undefined;
   private draining = false;
   private finished = 0;
+  /** Slots taken by starts that have not yet become executions. Counted against the limit. */
+  private reserved = 0;
   private readonly now: () => number;
   private readonly logger: Logger;
   private readonly state: SqlExecutor;
+  private readonly claimGraceMs: number;
 
   /**
    * @param deps Service dependencies.
@@ -461,7 +495,8 @@ class RunServiceImpl implements RunService {
   ) {
     this.now = deps.now ?? Date.now;
     this.logger = deps.logger.child({ component: "runs" });
-    this.state = withBusyRetry(deps.state);
+    this.state = deps.state;
+    this.claimGraceMs = deps.claimGraceMs ?? DEFAULT_CLAIM_GRACE_MS;
   }
 
   async start(input: StartRunInput): Promise<{ run: RunView; created: boolean }> {
@@ -473,27 +508,53 @@ class RunServiceImpl implements RunService {
       throw new RunInputError("messages must be a non-empty list of chat messages");
     }
     const runId = input.runId ?? randomUUID();
-    if (await this.hasControls(runId)) {
-      return { run: await this.viewOrThrow(runId), created: false };
-    }
     const limit = this.deps.maxConcurrentRuns();
-    if (this.executions.size >= limit) {
+    // The check and the reservation run in the same synchronous step, before the first await,
+    // so concurrent starts cannot all pass the check. A replay of a known id also takes a slot
+    // here; under a full limit it is refused like any other start.
+    if (this.executions.size + this.reserved >= limit) {
       throw new RunLimitError(limit, RETRY_AFTER_SECONDS);
     }
-    if (!(await this.claim(runId))) {
+    this.reserved += 1;
+    try {
+      return await this.startReserved(runId, messages.data);
+    } finally {
+      this.reserved -= 1;
+    }
+  }
+
+  /**
+   * Starts a run while holding a reserved slot. Releases nothing itself: the caller releases the
+   * slot on every outcome.
+   * @param runId Run identifier.
+   * @param messages Validated conversation.
+   * @returns The run view and whether this call created the run.
+   */
+  private async startReserved(
+    runId: string,
+    messages: ChatMessage[],
+  ): Promise<{ run: RunView; created: boolean }> {
+    if (await this.hasControls(runId)) {
+      await this.adoptOrphan(runId);
+      return { run: await this.viewOrThrow(runId), created: false };
+    }
+    if (!(await this.claim(runId, messages))) {
+      await this.adoptOrphan(runId);
       return { run: await this.viewOrThrow(runId), created: false };
     }
     const run = await this.workflow.createRun({ runId });
-    this.track(runId, run.start({ inputData: { messages: messages.data } }));
+    this.track(runId, run.start({ inputData: { messages } }));
     return { run: await this.viewOrThrow(runId), created: true };
   }
 
   async get(runId: string): Promise<RunView | undefined> {
     const stored = await readStoredRun(this.storage, WORKFLOW_NAME, runId);
-    if (stored === undefined && !(await this.hasControls(runId))) {
-      return undefined;
-    }
-    return viewOf(runId, stored);
+    if (stored !== undefined) return viewOf(runId, stored);
+    const row = await this.controlRow(runId);
+    if (row === undefined) return undefined;
+    return row.error === null
+      ? { id: runId, status: "queued" }
+      : { id: runId, status: "failed", error: row.error };
   }
 
   async pause(runId: string): Promise<RunView> {
@@ -548,11 +609,23 @@ class RunServiceImpl implements RunService {
       this.logger.error("workflow recovery failed", { error: describe(err) });
     });
     this.recovery = pass;
-    return { restarted: candidates.length };
+    const orphans = await this.state.query<ControlRow & { run_id: string }>(
+      "SELECT run_id, input, error, updated_at FROM run_controls WHERE error IS NULL AND updated_at < ?",
+      [this.cutoff()],
+    );
+    let adopted = 0;
+    for (const row of orphans) {
+      if (await this.adoptRow(row.run_id, row)) adopted += 1;
+    }
+    return { restarted: candidates.length + adopted };
   }
 
+  /**
+   * Number of runs in flight, including starts that hold a slot but have not begun executing.
+   * @returns The count.
+   */
   active(): number {
-    return this.executions.size;
+    return this.executions.size + this.reserved;
   }
 
   async drain(graceMs: number): Promise<DrainResult> {
@@ -564,27 +637,112 @@ class RunServiceImpl implements RunService {
     return { finished: this.finished - before, checkpointed: this.executions.size };
   }
 
-  mcpWorkflows(): unknown {
-    return { [WORKFLOW_NAME]: this.workflow };
-  }
-
   async close(): Promise<void> {
     this.draining = true;
     await this.mastra.stopWorkers();
   }
 
   /**
-   * Records a run id as claimed by this start.
+   * Records a run id as claimed by this start, with the input it was started with.
    * @param runId Run identifier.
+   * @param messages Conversation the run answers.
    * @returns True when the id was new; false when it already existed.
    */
-  private async claim(runId: string): Promise<boolean> {
+  private async claim(runId: string, messages: ChatMessage[]): Promise<boolean> {
     const rows = await this.state.query<{ run_id: string }>(
-      `INSERT INTO run_controls (run_id, pause_requested, cancel_requested, updated_at)
-       VALUES (?, 0, 0, ?) ON CONFLICT (run_id) DO NOTHING RETURNING run_id`,
-      [runId, new Date(this.now()).toISOString()],
+      `INSERT INTO run_controls (run_id, pause_requested, cancel_requested, input, updated_at)
+       VALUES (?, 0, 0, ?, ?) ON CONFLICT (run_id) DO NOTHING RETURNING run_id`,
+      [runId, JSON.stringify(messages), new Date(this.now()).toISOString()],
     );
     return rows.length === 1;
+  }
+
+  /**
+   * Reads the control row of a run.
+   * @param runId Run identifier.
+   * @returns The row, or undefined when the run id was never claimed.
+   */
+  private async controlRow(runId: string): Promise<ControlRow | undefined> {
+    const rows = await this.state.query<ControlRow>(
+      "SELECT input, error, updated_at FROM run_controls WHERE run_id = ?",
+      [runId],
+    );
+    const row = rows[0];
+    if (row === undefined) return undefined;
+    return { input: row.input ?? null, error: row.error ?? null, updated_at: row.updated_at ?? "" };
+  }
+
+  /**
+   * The oldest claim time that is not yet orphaned.
+   * @returns An ISO-8601 time.
+   */
+  private cutoff(): string {
+    return new Date(this.now() - this.claimGraceMs).toISOString();
+  }
+
+  /**
+   * Starts a claimed run whose workflow run was never created, if it is old enough to be orphaned.
+   * @param runId Run identifier.
+   * @returns True when this call started the run.
+   */
+  private async adoptOrphan(runId: string): Promise<boolean> {
+    const row = await this.controlRow(runId);
+    return row === undefined ? false : this.adoptRow(runId, row);
+  }
+
+  /**
+   * Starts an orphaned claim from its stored input. A claim without usable input is recorded as
+   * failed. The claim time is compare-and-set first, so only one caller starts the run.
+   * @param runId Run identifier.
+   * @param row The claim as read.
+   * @returns True when this call started the run.
+   */
+  private async adoptRow(runId: string, row: ControlRow): Promise<boolean> {
+    if (row.error !== null || this.executions.has(runId) || row.updated_at >= this.cutoff()) {
+      return false;
+    }
+    if ((await readStoredRun(this.storage, WORKFLOW_NAME, runId)) !== undefined) return false;
+    const messages = parseStoredInput(row.input);
+    if (messages === undefined) {
+      const reason = "no stored input: the run was claimed but its input was not recorded";
+      this.logger.error("orphaned run cannot be started", { runId, reason });
+      await this.markOrphan(runId, row.updated_at, reason);
+      return false;
+    }
+    if (!(await this.swapClaimTime(runId, row.updated_at))) return false;
+    const run = await this.workflow.createRun({ runId });
+    this.track(runId, run.start({ inputData: { messages } }));
+    this.logger.info("started orphaned run", { runId });
+    return true;
+  }
+
+  /**
+   * Moves a claim's time forward, only if it still has the time that was read. The winner of a
+   * race is the only caller that starts the run.
+   * @param runId Run identifier.
+   * @param expected The claim time that was read.
+   * @returns True when this call moved it.
+   */
+  private async swapClaimTime(runId: string, expected: string): Promise<boolean> {
+    const rows = await this.state.query<{ run_id: string }>(
+      `UPDATE run_controls SET updated_at = ? WHERE run_id = ? AND updated_at = ? AND error IS NULL
+       RETURNING run_id`,
+      [new Date(this.now()).toISOString(), runId, expected],
+    );
+    return rows.length === 1;
+  }
+
+  /**
+   * Records that an orphaned claim cannot be started.
+   * @param runId Run identifier.
+   * @param expected The claim time that was read.
+   * @param reason Why it cannot be started.
+   */
+  private async markOrphan(runId: string, expected: string, reason: string): Promise<void> {
+    await this.state.query(
+      "UPDATE run_controls SET error = ?, updated_at = ? WHERE run_id = ? AND updated_at = ? AND error IS NULL",
+      [reason, new Date(this.now()).toISOString(), runId, expected],
+    );
   }
 
   /**
@@ -593,10 +751,7 @@ class RunServiceImpl implements RunService {
    * @returns True when the run id is known.
    */
   private async hasControls(runId: string): Promise<boolean> {
-    const rows = await this.state.query("SELECT run_id FROM run_controls WHERE run_id = ?", [
-      runId,
-    ]);
-    return rows.length > 0;
+    return (await this.controlRow(runId)) !== undefined;
   }
 
   /**

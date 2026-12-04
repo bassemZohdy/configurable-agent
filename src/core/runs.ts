@@ -111,11 +111,6 @@ export interface RunService {
    * @returns How many finished and how many were left in flight.
    */
   drain(graceMs: number): Promise<DrainResult>;
-  /**
-   * Returns the workflows the MCP endpoint exposes. The shape belongs to the framework layer.
-   * @returns An opaque value for `createMcpHandler`.
-   */
-  mcpWorkflows(): unknown;
   /** Stops background work and releases the framework's resources. */
   close(): Promise<void>;
 }

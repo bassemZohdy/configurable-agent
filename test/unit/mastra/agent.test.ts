@@ -314,6 +314,47 @@ describe("createAgentRuntime: wrapToolCall", () => {
   });
 });
 
+describe("createAgentRuntime: wrapToolCall signal", () => {
+  it("passes the request signal in the wrapper info, and aborting the request aborts a running tool", async () => {
+    const controller = new AbortController();
+    let infoSignal: AbortSignal | undefined;
+    let toolStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      toolStarted = resolve;
+    });
+    let toolSignal: AbortSignal | undefined;
+    const llm = new ScriptedLlm([toolReply("echo"), { text: "ok" }]);
+    const runtime = createAgentRuntime({
+      ...baseOptions(llm),
+      tools: () => [
+        makeTool("echo", async (_args, ctx) => {
+          toolSignal = ctx.signal;
+          toolStarted();
+          await new Promise((resolve) => ctx.signal?.addEventListener("abort", resolve));
+          return {};
+        }),
+      ],
+      wrapToolCall: async <T>(
+        info: { tool: AgentTool; args: unknown; signal?: AbortSignal },
+        call: (ctx: ToolContext) => Promise<T>,
+      ): Promise<T> => {
+        infoSignal = info.signal;
+        return call({ signal: info.signal });
+      },
+    });
+    const run = runtime.generate({
+      messages: [{ role: "user", content: "x" }],
+      signal: controller.signal,
+    });
+    await started;
+    expect(infoSignal).toBeDefined();
+    controller.abort(new Error("cancelled"));
+    await run.catch(() => undefined);
+    expect(infoSignal?.aborted).toBe(true);
+    expect(toolSignal?.aborted).toBe(true);
+  });
+});
+
 describe("createAgentRuntime: per-request re-reads", () => {
   it("re-reads instructions and tools for every request", async () => {
     let instructions = "INSTRUCTIONS ONE";

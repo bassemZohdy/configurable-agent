@@ -21,6 +21,8 @@ export interface WrappedToolInfo {
   args: unknown;
   /** Run and step the call belongs to, when the request has one. */
   runContext?: RunContext;
+  /** Aborted when the request is cancelled; forwarded to the tool. */
+  signal?: AbortSignal;
 }
 
 /**
@@ -56,7 +58,7 @@ export function createIdempotentToolWrapper(store: IdempotencyStore): Idempotent
   const wrapper = <T>(info: WrappedToolInfo, call: (ctx: ToolContext) => Promise<T>) => {
     const { tool, args, runContext } = info;
     if (!tool.sideEffects || runContext === undefined) {
-      return call({});
+      return call({ signal: info.signal });
     }
     const occurrence = nextOccurrence(scopes, runContext, tool.name, args);
     const key = makeIdempotencyKey({
@@ -68,7 +70,7 @@ export function createIdempotentToolWrapper(store: IdempotencyStore): Idempotent
     });
     return store
       .execute(key, { runId: runContext.runId, tool: tool.name }, () =>
-        call({ idempotencyKey: key }),
+        call({ idempotencyKey: key, signal: info.signal }),
       )
       .then((result) => result.value);
   };

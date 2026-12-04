@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { withBusyRetry } from "../../../src/adapters/state/busy-retry.js";
 import { IdempotencyStore } from "../../../src/adapters/state/idempotency.js";
 import { LibsqlStateStore } from "../../../src/adapters/state/libsql.js";
 import type { AgentTool, ToolContext } from "../../../src/core/ports.js";
@@ -15,7 +14,7 @@ import { createAgentRuntime } from "../../../src/mastra/agent.js";
 import { createRunService } from "../../../src/mastra/run-workflow.js";
 import { createIdempotentToolWrapper } from "../../../src/mastra/runtime.js";
 import { createCapturingLogger } from "../api/helpers.js";
-import { migrateRuns, openTempState, RunLlm, type RunReply, type TempState } from "./helpers.js";
+import { openTempState, RunLlm, type RunReply, type TempState } from "./helpers.js";
 
 /** Options for one service instance in a test. */
 interface BootOptions {
@@ -36,6 +35,7 @@ interface Booted {
 const LEASE_MS = 1000;
 const SCAN_MS = 300;
 const GRACE_MS = 200;
+const CLAIM_GRACE_MS = 2000;
 
 let temp: TempState;
 const booted: Booted[] = [];
@@ -48,9 +48,9 @@ const llms: RunLlm[] = [];
  */
 async function boot(opts: BootOptions): Promise<Booted> {
   const state = new LibsqlStateStore({ url: `file:${opts.dbPath}` });
-  await migrateRuns(state);
+  await state.migrate();
   const logger = createCapturingLogger();
-  const idempotency = new IdempotencyStore(withBusyRetry(state));
+  const idempotency = new IdempotencyStore(state);
   const toolWrapper = createIdempotentToolWrapper(idempotency);
   const agent = createAgentRuntime({
     name: "test-agent",
@@ -72,6 +72,7 @@ async function boot(opts: BootOptions): Promise<Booted> {
     leaseTtlMs: LEASE_MS,
     recoveryScanIntervalMs: SCAN_MS,
     recoveryGraceMs: GRACE_MS,
+    claimGraceMs: CLAIM_GRACE_MS,
     hooks: { beforeModelCall: opts.beforeModelCall },
   });
   const entry = { service, state, logger };
@@ -292,6 +293,28 @@ describe("run service: limits and drain", () => {
     await service.cancel("run-l1");
   });
 
+  it("admits exactly the limit when many starts arrive at once", async () => {
+    const limit = 3;
+    const llm = llmWith({ hang: true });
+    const service = (await boot({ llm, dbPath: temp.dbPath, limit })).service;
+    const attempts = await Promise.allSettled(
+      Array.from({ length: limit + 5 }, (_, i) =>
+        service.start({ messages: user(`burst ${i}`), runId: `burst-${i}` }),
+      ),
+    );
+    const admitted = attempts.filter((a) => a.status === "fulfilled");
+    const refused = attempts.filter((a) => a.status === "rejected");
+    expect(admitted).toHaveLength(limit);
+    expect(refused).toHaveLength(5);
+    for (const r of refused) {
+      expect((r as PromiseRejectedResult).reason).toBeInstanceOf(RunLimitError);
+    }
+    expect(service.active()).toBe(limit);
+    for (let i = 0; i < limit + 5; i++) {
+      if (attempts[i]?.status === "fulfilled") await service.cancel(`burst-${i}`);
+    }
+  });
+
   it("drain waits for a fast run to finish", async () => {
     const service = (await boot({ llm: llmWith({ text: "quick" }), dbPath: temp.dbPath })).service;
     await service.start({ messages: user("fast"), runId: "run-dr" });
@@ -356,10 +379,100 @@ describe("run service: recovery after a crash", () => {
   }, 30_000);
 });
 
-describe("run service: framework exposure", () => {
-  it("exposes the agent-run workflow for the MCP endpoint", async () => {
-    const service = (await boot({ llm: llmWith({ text: "x" }), dbPath: temp.dbPath })).service;
-    const workflows = service.mcpWorkflows() as Record<string, unknown>;
-    expect(Object.keys(workflows)).toEqual(["agent-run"]);
+describe("run service: orphaned claims", () => {
+  /** Writes the state a process leaves when it dies after claiming an id but before the workflow run. */
+  async function plantClaim(runId: string, ageMs: number, input: string | null): Promise<void> {
+    const at = new Date(Date.now() - ageMs).toISOString();
+    await temp.state.query(
+      "INSERT INTO run_controls (run_id, pause_requested, cancel_requested, input, updated_at) VALUES (?, 0, 0, ?, ?)",
+      [runId, input, at],
+    );
+  }
+  const orphanInput = JSON.stringify([{ role: "user", content: "orphan question" }]);
+
+  it("start() with an orphaned claim older than the grace starts the run from the stored input", async () => {
+    await plantClaim("orphan-1", 10_000, orphanInput);
+    const llm = llmWith({ text: "recovered" });
+    const service = (await boot({ llm, dbPath: temp.dbPath })).service;
+    const result = await service.start({ runId: "orphan-1", messages: user("ignored") });
+    expect(result.created).toBe(false);
+    const done = await untilStatus(service, "orphan-1", "completed");
+    expect(done.output).toBe("recovered");
+    expect(JSON.stringify(llm.requests[0]?.messages)).toContain("orphan question");
+    expect(llm.requests).toHaveLength(1);
   });
+
+  it("does not adopt a claim younger than the grace: it reports queued and starts nothing", async () => {
+    await plantClaim("fresh-1", 0, orphanInput);
+    const llm = llmWith({ text: "never" });
+    const service = (await boot({ llm, dbPath: temp.dbPath })).service;
+    const result = await service.start({ runId: "fresh-1", messages: user("ignored") });
+    expect(result).toMatchObject({ created: false, run: { id: "fresh-1", status: "queued" } });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(llm.requests).toHaveLength(0);
+  });
+
+  it("recover() at boot adopts orphaned claims and reports them as restarted", async () => {
+    await plantClaim("orphan-boot", 10_000, orphanInput);
+    const llm = llmWith({ text: "booted" });
+    const service = (await boot({ llm, dbPath: temp.dbPath })).service;
+    expect(await service.recover()).toEqual({ restarted: 1 });
+    const done = await untilStatus(service, "orphan-boot", "completed");
+    expect(done.output).toBe("booted");
+  });
+
+  it("two concurrent starts of one orphan run the workflow once", async () => {
+    await plantClaim("orphan-race", 10_000, orphanInput);
+    const llm = llmWith({ text: "once" });
+    const service = (await boot({ llm, dbPath: temp.dbPath })).service;
+    await Promise.all([
+      service.start({ runId: "orphan-race", messages: user("x") }),
+      service.start({ runId: "orphan-race", messages: user("x") }),
+    ]);
+    await untilStatus(service, "orphan-race", "completed");
+    expect(llm.requests).toHaveLength(1);
+  });
+
+  it("an orphan without stored input is reported as failed, not silently dropped", async () => {
+    await plantClaim("orphan-noinput", 10_000, null);
+    const service = (await boot({ llm: llmWith({ text: "x" }), dbPath: temp.dbPath })).service;
+    expect(await service.recover()).toEqual({ restarted: 0 });
+    const view = await service.get("orphan-noinput");
+    expect(view?.status).toBe("failed");
+    expect(view?.error).toContain("no stored input");
+  });
+});
+
+describe("run service: cancel reaches in-flight tools", () => {
+  it("cancelling a run aborts the signal of a slow side-effecting tool call", async () => {
+    let toolSignal: AbortSignal | undefined;
+    let toolStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      toolStarted = resolve;
+    });
+    const slow: AgentTool = {
+      name: "slow_write",
+      description: "A slow side effect.",
+      inputSchema: { type: "object" },
+      sideEffects: true,
+      source: "test",
+      execute: async (_args: unknown, ctx: ToolContext) => {
+        toolSignal = ctx.signal;
+        toolStarted();
+        await new Promise((resolve) =>
+          ctx.signal?.addEventListener("abort", resolve, { once: true }),
+        );
+        return { done: false };
+      },
+    };
+    const llm = llmWith({
+      toolCalls: [{ id: "slow-1", name: "slow_write", arguments: "{}" }],
+    });
+    const service = (await boot({ llm, dbPath: temp.dbPath, tools: [slow] })).service;
+    await service.start({ messages: user("write slowly"), runId: "run-slow-tool" });
+    await started;
+    await service.cancel("run-slow-tool");
+    await untilStatus(service, "run-slow-tool", "cancelled");
+    expect(toolSignal?.aborted).toBe(true);
+  }, 30_000);
 });

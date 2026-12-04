@@ -80,6 +80,7 @@ const EXPECTED_TABLES = [
   "rag_index_meta",
   "rag_documents",
   "idempotency_keys",
+  "run_controls",
   "mastra_workflow_snapshot",
 ];
 
@@ -112,14 +113,17 @@ function runConformance(backend: Backend): void {
     afterAll(() => backend.stop());
     beforeEach(() => backend.fresh());
 
-    it("migrate creates every table and records version 1", async () => {
+    it("migrate creates every table and records versions 1 and 2", async () => {
       const store = await backend.open();
       try {
         await store.migrate();
         for (const table of EXPECTED_TABLES) {
           await expect(store.query(`SELECT 1 FROM ${table} LIMIT 0`)).resolves.toEqual([]);
         }
-        expect(await versionRows(store)).toEqual([{ version: 1, n: 1 }]);
+        expect(await versionRows(store)).toEqual([
+          { version: 1, n: 1 },
+          { version: 2, n: 1 },
+        ]);
       } finally {
         await store.close();
       }
@@ -130,7 +134,10 @@ function runConformance(backend: Backend): void {
       try {
         await store.migrate();
         await store.migrate();
-        expect(await versionRows(store)).toEqual([{ version: 1, n: 1 }]);
+        expect(await versionRows(store)).toEqual([
+          { version: 1, n: 1 },
+          { version: 2, n: 1 },
+        ]);
       } finally {
         await store.close();
       }
@@ -141,19 +148,22 @@ function runConformance(backend: Backend): void {
       const second = await backend.open();
       try {
         await Promise.all([first.migrate(), second.migrate()]);
-        expect(await versionRows(first)).toEqual([{ version: 1, n: 1 }]);
+        expect(await versionRows(first)).toEqual([
+          { version: 1, n: 1 },
+          { version: 2, n: 1 },
+        ]);
       } finally {
         await first.close();
         await second.close();
       }
     });
 
-    it("migrate rejects with StartupError mentioning 'newer' when the recorded version is 2", async () => {
+    it("migrate rejects with StartupError mentioning 'newer' when the recorded version is 3", async () => {
       const store = await backend.open();
       try {
         await store.migrate();
         await store.query("INSERT INTO agent_schema_version (version, applied_at) VALUES (?, ?)", [
-          2,
+          3,
           new Date().toISOString(),
         ]);
         const attempt = store.migrate();

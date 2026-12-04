@@ -112,4 +112,32 @@ describe("createIdempotentToolWrapper", () => {
     wrapper.beginAttempt("run-5", "respond");
     expect(await invoke(tool, { n: 1 }, "run-5")).toEqual({ ok: true });
   });
+
+  it("forwards the request signal to the tool in both the keyed and the direct path", async () => {
+    const controller = new AbortController();
+    const seen: Array<AbortSignal | undefined> = [];
+    const recording = (sideEffects: boolean): AgentTool => ({
+      ...counterTool(sideEffects),
+      execute: async (_args: unknown, ctx: ToolContext) => {
+        seen.push(ctx.signal);
+        return { ok: true };
+      },
+    });
+    const keyed = recording(true);
+    const direct = recording(false);
+    wrapper.beginAttempt("run-6", "respond");
+    await wrapper(
+      {
+        tool: keyed,
+        args: { n: 1 },
+        runContext: { runId: "run-6", stepId: "respond" },
+        signal: controller.signal,
+      },
+      (ctx) => keyed.execute({ n: 1 }, ctx),
+    );
+    await wrapper({ tool: direct, args: {}, signal: controller.signal }, (ctx) =>
+      direct.execute({}, ctx),
+    );
+    expect(seen).toEqual([controller.signal, controller.signal]);
+  });
 });

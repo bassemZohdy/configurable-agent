@@ -49,7 +49,7 @@ class FakeStore implements StateStore {
 
 describe("runMigrations", () => {
   it("keeps SCHEMA_VERSION equal to the newest shipped migration", () => {
-    expect(SCHEMA_VERSION).toBe(1);
+    expect(SCHEMA_VERSION).toBe(2);
     expect(Math.max(...MIGRATIONS.map((m) => m.version))).toBe(SCHEMA_VERSION);
   });
 
@@ -61,7 +61,13 @@ describe("runMigrations", () => {
     expect(sql).toContain("CREATE TABLE IF NOT EXISTS rag_index_meta");
     expect(sql).toContain("CREATE TABLE IF NOT EXISTS rag_documents");
     expect(sql).toContain("CREATE TABLE IF NOT EXISTS idempotency_keys");
-    expect(store.inserted).toEqual([1]);
+    expect(store.inserted).toEqual([1, 2]);
+  });
+
+  it("ships the run controls migration as version 2", () => {
+    const sql = MIGRATIONS.find((m) => m.version === 2)?.up.libsql.join("\n") ?? "";
+    expect(sql).toContain("CREATE TABLE IF NOT EXISTS run_controls");
+    expect(sql).toContain("input TEXT");
   });
 
   it("takes the migrate lock and releases it", async () => {
@@ -71,7 +77,7 @@ describe("runMigrations", () => {
   });
 
   it("applies nothing when the recorded version is current", async () => {
-    const store = new FakeStore(1);
+    const store = new FakeStore(2);
     await runMigrations(store);
     expect(store.inserted).toEqual([]);
     expect(
@@ -80,7 +86,7 @@ describe("runMigrations", () => {
   });
 
   it("rejects with StartupError naming a newer schema and skips framework init", async () => {
-    const store = new FakeStore(2);
+    const store = new FakeStore(3);
     let initialised = false;
     const attempt = runMigrations(store, {
       frameworkInit: async () => {
@@ -112,16 +118,16 @@ describe("runMigrations", () => {
   });
 
   it("applies pending migrations in version order and records each", async () => {
-    const store = new FakeStore(1);
+    const store = new FakeStore(2);
     const extra: Migration[] = [
       { version: 3, name: "c", up: { libsql: ["SELECT 3"], postgres: ["SELECT 3"] } },
       { version: 2, name: "b", up: { libsql: ["SELECT 2"], postgres: ["SELECT 2"] } },
       { version: 1, name: "a", up: { libsql: ["SELECT 1"], postgres: ["SELECT 1"] } },
     ];
     await runMigrations(store, { codeVersion: 3, migrations: extra });
-    expect(store.inserted).toEqual([2, 3]);
+    expect(store.inserted).toEqual([3]);
     const order = store.statements.filter((s) => s.startsWith("SELECT ") && !s.includes("MAX"));
-    expect(order).toEqual(["SELECT 2", "SELECT 3"]);
+    expect(order).toEqual(["SELECT 3"]);
   });
 
   it("uses the postgres statements for a postgres store", async () => {

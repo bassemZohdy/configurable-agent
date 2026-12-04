@@ -1,10 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { LibSQLStore } from "@mastra/libsql";
 import { LibsqlStateStore } from "../../../src/adapters/state/libsql.js";
-import { MIGRATIONS, runMigrations } from "../../../src/adapters/state/migrations.js";
-import { RUNS_MIGRATION } from "../../../src/adapters/state/migrations-runs.js";
 
 /** A migrated state store on a temporary SQLite file, plus the directory to remove afterwards. */
 export interface TempState {
@@ -17,8 +14,8 @@ export interface TempState {
 }
 
 /**
- * Opens a fresh SQLite state store and applies every migration, including the runs migration.
- * The Mastra tables are created through the framework's own init, as production does.
+ * Opens a fresh SQLite state store and runs its production `migrate()`, which applies every
+ * shipped migration and the framework's own tables.
  * @param prefix Prefix of the temporary directory name.
  * @returns The migrated store and its disposer.
  */
@@ -26,7 +23,7 @@ export async function openTempState(prefix = "runs-"): Promise<TempState> {
   const dir = mkdtempSync(join(tmpdir(), prefix));
   const dbPath = join(dir, "state.db");
   const state = new LibsqlStateStore({ url: `file:${dbPath}` });
-  await migrateRuns(state);
+  await state.migrate();
   return {
     state,
     dbPath,
@@ -35,19 +32,6 @@ export async function openTempState(prefix = "runs-"): Promise<TempState> {
       rmSync(dir, { recursive: true, force: true });
     },
   };
-}
-
-/**
- * Applies the shipped migrations plus the runs migration. Mirrors what `migrate()` does once the
- * runs migration is merged into `migrations.ts`.
- * @param state Store to migrate.
- */
-export async function migrateRuns(state: LibsqlStateStore): Promise<void> {
-  await runMigrations(state, {
-    migrations: [...MIGRATIONS, RUNS_MIGRATION],
-    codeVersion: 2,
-    frameworkInit: () => (state.native() as LibSQLStore).init(),
-  });
 }
 
 /** One scripted model reply for {@link RunLlm}. */

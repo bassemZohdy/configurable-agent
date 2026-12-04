@@ -7,9 +7,10 @@
 
 import type { Logger, SqlExecutor, StateStore } from "../../core/ports.js";
 import { StartupError } from "../../core/resilience.js";
+import { RUNS_MIGRATION } from "./migrations-runs.js";
 
 /** Highest schema version this build knows. Must equal the newest migration. */
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 /** Name of the lock that serialises migrations. */
 const MIGRATE_LOCK = "migrate";
@@ -74,6 +75,7 @@ export const MIGRATIONS: Migration[] = [
     name: "rag index, rag documents and idempotency keys",
     up: { libsql: MIGRATION_1, postgres: MIGRATION_1 },
   },
+  RUNS_MIGRATION,
 ];
 
 /** Creates the table that records applied versions. Runs before every migration check. */

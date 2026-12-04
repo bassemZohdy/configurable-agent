@@ -57,7 +57,6 @@ function fakeRuns(): RunService {
     async drain() {
       return { finished: 0, checkpointed: 0 };
     },
-    mcpWorkflows: () => ({}),
     async close() {
       return undefined;
     },

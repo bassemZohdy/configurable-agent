@@ -53,7 +53,7 @@ export interface AgentRuntimeOptions {
    * into an error result for the model.
    */
   wrapToolCall?: <T>(
-    info: { tool: AgentTool; args: unknown; runContext?: RunContext },
+    info: { tool: AgentTool; args: unknown; runContext?: RunContext; signal?: AbortSignal },
     call: (ctx: ToolContext) => Promise<T>,
   ) => Promise<T>;
 }
@@ -312,7 +312,10 @@ class RequestScope {
   private runWrapped(tool: AgentTool, args: unknown, signal?: AbortSignal): Promise<unknown> {
     const call = (ctx: ToolContext) => tool.execute(args, ctx);
     if (this.opts.wrapToolCall) {
-      return this.opts.wrapToolCall({ tool, args, runContext: this.input.runContext }, call);
+      return this.opts.wrapToolCall(
+        { tool, args, runContext: this.input.runContext, signal },
+        call,
+      );
     }
     return call({ signal });
   }
