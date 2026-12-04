@@ -315,6 +315,20 @@ describe("run service: limits and drain", () => {
     }
   });
 
+  it("returns the existing run for a known id when the limit is full", async () => {
+    const service = (await boot({ llm: llmWith({ hang: true }), dbPath: temp.dbPath, limit: 1 }))
+      .service;
+    await service.start({ messages: user("first"), runId: "held-1" });
+    const replay = await service.start({ messages: user("first again"), runId: "held-1" });
+    expect(replay.created).toBe(false);
+    expect(replay.run.id).toBe("held-1");
+    expect(["queued", "running"]).toContain(replay.run.status);
+    await expect(service.start({ messages: user("new"), runId: "fresh-1" })).rejects.toBeInstanceOf(
+      RunLimitError,
+    );
+    await service.cancel("held-1");
+  });
+
   it("drain waits for a fast run to finish", async () => {
     const service = (await boot({ llm: llmWith({ text: "quick" }), dbPath: temp.dbPath })).service;
     await service.start({ messages: user("fast"), runId: "run-dr" });

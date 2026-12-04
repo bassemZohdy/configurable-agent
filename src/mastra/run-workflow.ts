@@ -509,18 +509,31 @@ class RunServiceImpl implements RunService {
     }
     const runId = input.runId ?? randomUUID();
     const limit = this.deps.maxConcurrentRuns();
-    // The check and the reservation run in the same synchronous step, before the first await,
-    // so concurrent starts cannot all pass the check. A replay of a known id also takes a slot
-    // here; under a full limit it is refused like any other start.
-    if (this.executions.size + this.reserved >= limit) {
+    // Taking the slot is synchronous, before the first await, so concurrent starts cannot all
+    // pass the check. Without a slot, a known id still returns its run: run ids are stable, so a
+    // retried start must not be refused by load. Only a new id is refused.
+    if (!this.reserveSlot(limit)) {
+      const existing = await this.get(runId);
+      if (existing !== undefined) return { run: existing, created: false };
       throw new RunLimitError(limit, RETRY_AFTER_SECONDS);
     }
-    this.reserved += 1;
     try {
       return await this.startReserved(runId, messages.data);
     } finally {
       this.reserved -= 1;
     }
+  }
+
+  /**
+   * Takes one slot if the limit has room. Synchronous, so the check and the take cannot be split
+   * by another start.
+   * @param limit Concurrent run limit.
+   * @returns True when a slot was taken; the caller must release it.
+   */
+  private reserveSlot(limit: number): boolean {
+    if (this.executions.size + this.reserved >= limit) return false;
+    this.reserved += 1;
+    return true;
   }
 
   /**
