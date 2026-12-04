@@ -325,6 +325,53 @@ describe("tokenisation of credentialed URLs", () => {
     );
   });
 
+  it("hides a scheme leaf whose password contains a newline", () => {
+    const { config } = fixture();
+    if (config.llm.primary === undefined) {
+      throw new Error("fixture has no primary endpoint");
+    }
+    config.llm.primary.baseUrl = "postgres://u:pa\nss@host/db";
+    expect(redactConfig(config).llm.primary?.baseUrl).toBe("postgres://***");
+  });
+
+  it("hides a scheme leaf whose password contains a tab", () => {
+    const { config } = fixture();
+    if (config.llm.primary === undefined) {
+      throw new Error("fixture has no primary endpoint");
+    }
+    config.llm.primary.baseUrl = "postgres://u:pa\tss@host/db";
+    expect(redactConfig(config).llm.primary?.baseUrl).toBe("postgres://***");
+  });
+
+  it("hides a scheme leaf that carries CRLF and a trailing @ host", () => {
+    const { config } = fixture();
+    if (config.llm.primary === undefined) {
+      throw new Error("fixture has no primary endpoint");
+    }
+    config.llm.primary.baseUrl = "https://u:p@h/x\r\n@evil";
+    expect(redactConfig(config).llm.primary?.baseUrl).toBe("https://***");
+  });
+
+  it("hides a scheme leaf that contains a control character", () => {
+    const { config } = fixture();
+    if (config.llm.primary === undefined) {
+      throw new Error("fixture has no primary endpoint");
+    }
+    config.llm.primary.baseUrl = "https://a\u0001b";
+    expect(redactConfig(config).llm.primary?.baseUrl).toBe("https://***");
+  });
+
+  it("keeps per-line masking for a leaf that does not start with a scheme", () => {
+    const { config } = fixture();
+    if (config.llm.primary === undefined) {
+      throw new Error("fixture has no primary endpoint");
+    }
+    config.llm.primary.baseUrl = "agent instructions: see https://u:tok@h/x";
+    expect(redactConfig(config).llm.primary?.baseUrl).toBe(
+      "agent instructions: see https://***@h/x",
+    );
+  });
+
   it("masks config leaves that carry a second @ after a split password", () => {
     const { config } = fixture();
     if (config.llm.primary === undefined) {
@@ -359,7 +406,7 @@ describe("tokenisation of credentialed URLs", () => {
     }
     config.llm.primary.baseUrl = "https://a.example then https://u:tok@h/x";
     const out = redactConfig(config).llm.primary?.baseUrl ?? "";
-    expect(out).toBe("https://a.example then https://***@h/x");
+    expect(out).toBe("https://***");
     expect(out).not.toMatch(/tok/);
   });
 
@@ -369,9 +416,7 @@ describe("tokenisation of credentialed URLs", () => {
       throw new Error("fixture has no primary endpoint");
     }
     config.llm.primary.baseUrl = "https://docs.example.com/guide postgres://u:p@db/x";
-    expect(redactConfig(config).llm.primary?.baseUrl).toBe(
-      "https://docs.example.com/guide postgres://***@db/x",
-    );
+    expect(redactConfig(config).llm.primary?.baseUrl).toBe("https://***");
   });
 
   it("masks a config leaf that is prose with an email after a URL", () => {

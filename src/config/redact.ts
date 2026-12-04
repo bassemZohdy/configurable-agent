@@ -3,26 +3,60 @@ import type { Config } from "./schema.js";
 
 export { maskUrl } from "../core/mask.js";
 
-/** Matches a value that starts with a URL scheme, such as `postgres://`. */
-const STARTS_WITH_SCHEME = /^[a-z][a-z0-9+.-]*:\/\//i;
+/** Captures the `scheme://` prefix of a value that starts with a URL scheme. */
+const SCHEME_PREFIX = /^([a-z][a-z0-9+.-]*:\/\/)/i;
 
 /** Matches an scp-like git remote with userinfo, such as `user:token@host:path`. */
 const SCP_USERINFO = /^[^@\s/:]+(:[^@\s/]*)?@([^\s/:@]+:.*)$/;
 
 /**
- * Masks one string leaf: a value that is a URL is masked as a whole, other values have
- * their embedded URLs masked, and an scp-like remote loses its userinfo.
+ * Tells whether a value holds whitespace or a control character anywhere.
+ *
+ * @param value any string
+ * @returns true when a space-like or control character is present
+ */
+function hasWhitespaceOrControl(value: string): boolean {
+  for (const char of value) {
+    if (char.charCodeAt(0) < 0x20 || /\s/.test(char)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Masks a leaf whose trimmed value starts with a URL scheme. Such a value is one URL or
+ * it is hidden: with whitespace or a control character it becomes `<scheme>://***` whole,
+ * without tokenising; otherwise it is masked as a URL, then passed through the free-text
+ * masker as a second pass.
+ *
+ * @param value the trimmed leaf
+ * @param prefix the `scheme://` prefix of the value
+ * @returns the masked leaf
+ */
+function maskSchemeLeaf(value: string, prefix: string): string {
+  if (hasWhitespaceOrControl(value)) {
+    return `${prefix}${MASK}`;
+  }
+  return maskUrlsInText(maskUrl(value));
+}
+
+/**
+ * Masks one string leaf. A leaf that starts with a URL scheme is masked as a single URL; any
+ * other leaf that holds a URL has its URLs masked per line, and an scp-like remote loses its
+ * userinfo.
  *
  * @param value any string from the config
  * @returns the masked string
  */
 function maskLeaf(value: string): string {
   const trimmed = value.trim();
-  // A value that is one URL with no whitespace is masked as a unit; the free-text pass runs
-  // on the result in every case, so text around a URL can never bypass the masking.
-  const whole = STARTS_WITH_SCHEME.test(trimmed) && !/\s/.test(trimmed) ? maskUrl(trimmed) : value;
-  if (whole.includes("://")) {
-    return maskUrlsInText(whole);
+  const scheme = SCHEME_PREFIX.exec(trimmed);
+  if (scheme !== null) {
+    return maskSchemeLeaf(trimmed, scheme[1] ?? "");
+  }
+  if (value.includes("://")) {
+    return maskUrlsInText(value);
   }
   const scp = SCP_USERINFO.exec(value);
   return scp === null ? value : `${MASK}@${scp[2]}`;
