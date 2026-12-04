@@ -36,4 +36,37 @@ describe("stripHtml", () => {
   it("returns an empty string for markup without text", () => {
     expect(stripHtml("<div>  </div>")).toBe("");
   });
+
+  it("matches script and style names case-insensitively, with a spaced closing tag", () => {
+    expect(stripHtml("a<SCRIPT type=x>b()</Script >c<Style>d{}</STYLE>e")).toBe("a c e");
+  });
+
+  it("drops an unclosed comment to the end of the input", () => {
+    expect(stripHtml("keep<!-- never closed <p>text</p>")).toBe("keep");
+  });
+
+  it("treats a < with no closing > as text", () => {
+    expect(stripHtml("1 < 2 and <b")).toBe("1 < 2 and <b");
+  });
+
+  it("does not treat <scripts> as a script element", () => {
+    expect(stripHtml("<scripts>visible</scripts>")).toBe("visible");
+  });
+
+  it("processes a 2 MB adversarial input in well under a second", () => {
+    const size = 2 * 1024 * 1024;
+    const inputs = [
+      "<!--".repeat(size / 4),
+      "<script".repeat(size / 7),
+      "<style".repeat(size / 6),
+      "<".repeat(size),
+      "<a ".repeat(size / 3),
+      "<!-- x --> ".repeat(size / 11),
+    ];
+    for (const input of inputs) {
+      const started = performance.now();
+      stripHtml(input);
+      expect(performance.now() - started).toBeLessThan(1000);
+    }
+  });
 });

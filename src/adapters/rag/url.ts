@@ -1,3 +1,4 @@
+import { maskUrl, maskUrlsInText } from "../../core/mask.js";
 import type { RagDocument, RagSource } from "../../core/ports.js";
 import { StartupError, TimeoutError } from "../../core/resilience.js";
 import { stripHtml } from "./html.js";
@@ -25,6 +26,12 @@ const TEXTUAL_TYPES: ReadonlySet<string> = new Set([
 /** Media types whose bodies are HTML and go through {@link stripHtml}. */
 const HTML_TYPES: ReadonlySet<string> = new Set(["text/html", "application/xhtml+xml"]);
 
+/** Redirect statuses that carry a `Location` header the source may follow. */
+const REDIRECT_STATUSES: ReadonlySet<number> = new Set([301, 302, 303, 307, 308]);
+
+/** Redirects followed when the source does not configure a limit. */
+const DEFAULT_MAX_REDIRECTS = 3;
+
 /** Options for {@link UrlSource}. */
 export interface UrlSourceOptions {
   /** Source id from `rag.sources[].id`. */
@@ -37,6 +44,11 @@ export interface UrlSourceOptions {
   timeoutMs?: number;
   /** Largest accepted response body, in bytes. Defaults to 5 MiB. */
   maxBytes?: number;
+  /**
+   * Redirects followed before the request fails. Each target must stay on the configured
+   * host. Defaults to 3.
+   */
+  maxRedirects?: number;
 }
 
 /**
@@ -46,29 +58,39 @@ export interface UrlSourceOptions {
 export class UrlSource implements RagSource {
   readonly id: string;
   readonly type = "url";
+  /** Configured URL, used only for the fetch. Never rendered; see {@link label}. */
   private readonly url: string;
+  /** Configured URL with secrets masked. The only form that appears in output. */
+  private readonly label: string;
   private readonly fetchFn: FetchLike;
   private readonly timeoutMs: number;
   private readonly maxBytes: number;
+  private readonly maxRedirects: number;
 
   /**
    * @param opts Source options.
-   * @throws RangeError when `timeoutMs` or `maxBytes` is not a positive integer.
+   * @throws RangeError when `timeoutMs`, `maxBytes` or `maxRedirects` is not valid.
    */
   constructor(opts: UrlSourceOptions) {
     const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     const maxBytes = opts.maxBytes ?? DEFAULT_MAX_BYTES;
+    const maxRedirects = opts.maxRedirects ?? DEFAULT_MAX_REDIRECTS;
     if (!Number.isInteger(timeoutMs) || timeoutMs < 1) {
       throw new RangeError(`timeoutMs must be a positive integer, got ${timeoutMs}`);
     }
     if (!Number.isInteger(maxBytes) || maxBytes < 1) {
       throw new RangeError(`maxBytes must be a positive integer, got ${maxBytes}`);
     }
+    if (!Number.isInteger(maxRedirects) || maxRedirects < 0) {
+      throw new RangeError(`maxRedirects must be a non-negative integer, got ${maxRedirects}`);
+    }
     this.id = opts.id;
     this.url = opts.url;
+    this.label = maskUrl(opts.url);
     this.fetchFn = opts.fetch ?? ((input, init) => fetch(input, init));
     this.timeoutMs = timeoutMs;
     this.maxBytes = maxBytes;
+    this.maxRedirects = maxRedirects;
   }
 
   /**
@@ -81,8 +103,9 @@ export class UrlSource implements RagSource {
     let parsed: URL;
     try {
       parsed = new URL(this.url);
-    } catch (err) {
-      throw new StartupError("rag-sources", setting, err);
+    } catch {
+      // The parser's message can echo the input, so it is not passed on.
+      throw new StartupError("rag-sources", setting, new Error("not a valid URL"));
     }
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
       throw new StartupError(
@@ -93,21 +116,22 @@ export class UrlSource implements RagSource {
     }
   }
 
-  /** Yields the single document for the configured URL. */
+  /** Yields the single document for the configured URL, identified by its masked form. */
   async *list(): AsyncIterable<RagDocument> {
-    yield { uri: this.url, load: () => this.fetchText() };
+    yield { uri: this.label, load: () => this.fetchText() };
   }
 
   /**
    * Fetches the URL and returns its body as text. HTML is converted to plain text.
+   * Errors name only the masked URL; the underlying message is masked before it is kept.
    * @throws TimeoutError when the request exceeds `timeoutMs`.
-   * @throws Error for a network error, a non-2xx status, a non-textual content type or a
-   *   body larger than `maxBytes`.
+   * @throws Error for a network error, a refused redirect, a non-2xx status, a non-textual
+   *   content type or a body larger than `maxBytes`.
    */
   private async fetchText(): Promise<string> {
     const controller = new AbortController();
     const timer = setTimeout(() => {
-      controller.abort(new TimeoutError(`rag url ${this.url}`, this.timeoutMs));
+      controller.abort(new TimeoutError(`rag url ${this.label}`, this.timeoutMs));
     }, this.timeoutMs);
     try {
       return await this.request(controller.signal);
@@ -116,14 +140,15 @@ export class UrlSource implements RagSource {
       if (controller.signal.aborted && reason instanceof TimeoutError) {
         throw reason;
       }
-      throw new Error(`rag url ${this.url}: ${describe(err)}`, { cause: err });
+      const message = maskUrlsInText(describe(err));
+      throw new Error(`rag url ${this.label}: ${message}`, { cause: new Error(message) });
     } finally {
       clearTimeout(timer);
     }
   }
 
   private async request(signal: AbortSignal): Promise<string> {
-    const response = await this.fetchFn(this.url, { signal });
+    const response = await this.followRedirects(signal);
     if (!response.ok) {
       discard(response.body);
       throw new Error(`HTTP ${response.status}`);
@@ -137,6 +162,65 @@ export class UrlSource implements RagSource {
     const body = await readCapped(response, this.maxBytes);
     return HTML_TYPES.has(type) ? stripHtml(body) : body;
   }
+
+  /**
+   * Fetches the URL, following redirects by hand so each target is checked. A target must
+   * use http or https and share the configured hostname; the port, path and scheme may change.
+   * @param signal Abort signal for the whole chain.
+   * @returns The first non-redirect response. Its body is still unread.
+   * @throws Error when a target is refused, the hop limit is exceeded, a loop is found or a
+   *   redirect has no `Location` header.
+   */
+  private async followRedirects(signal: AbortSignal): Promise<Response> {
+    const configuredHost = new URL(this.url).hostname;
+    const visited = new Set<string>([this.url]);
+    let current = this.url;
+    for (let hop = 0; ; hop++) {
+      const response = await this.fetchFn(current, { signal, redirect: "manual" });
+      if (!REDIRECT_STATUSES.has(response.status)) {
+        return response;
+      }
+      discard(response.body);
+      if (hop >= this.maxRedirects) {
+        throw new Error(`too many redirects (limit ${this.maxRedirects})`);
+      }
+      current = nextHop(response, current, configuredHost);
+      if (visited.has(current)) {
+        throw new Error("redirect loop detected");
+      }
+      visited.add(current);
+    }
+  }
+}
+
+/**
+ * Resolves a redirect's `Location` against the current URL and checks it may be followed.
+ * The error text never includes the target, because it may carry secrets.
+ * @param response Redirect response.
+ * @param base URL that produced the redirect.
+ * @param configuredHost Hostname of the configured URL.
+ * @returns The absolute target URL.
+ * @throws Error when `Location` is missing or malformed, the scheme is not http or https, or
+ *   the hostname differs from `configuredHost`.
+ */
+function nextHop(response: Response, base: string, configuredHost: string): string {
+  const location = response.headers.get("location");
+  if (location === null) {
+    throw new Error("redirect without a Location header");
+  }
+  let target: URL;
+  try {
+    target = new URL(location, base);
+  } catch {
+    throw new Error("redirect Location is not a valid URL");
+  }
+  if (target.protocol !== "http:" && target.protocol !== "https:") {
+    throw new Error("redirect to unsupported protocol refused");
+  }
+  if (target.hostname !== configuredHost) {
+    throw new Error("cross-host redirect refused");
+  }
+  return target.href;
 }
 
 /**
