@@ -1,3 +1,4 @@
+import { maskUrlsInText } from "../../core/mask.js";
 import type { LogFields, Logger, LogLevel } from "../../core/ports.js";
 
 /** Options for {@link createJsonLogger}. */
@@ -135,6 +136,8 @@ function sanitizeValue(value: unknown, path: Set<object>): unknown {
  */
 function convert(value: unknown, path: Set<object>): unknown {
   switch (typeof value) {
+    case "string":
+      return maskText(value);
     case "bigint":
       return value.toString();
     case "function":
@@ -158,7 +161,11 @@ function convert(value: unknown, path: Set<object>): unknown {
  */
 function convertObject(value: object, path: Set<object>): unknown {
   if (value instanceof Error) {
-    return { name: value.name, message: value.message, stack: value.stack };
+    return {
+      name: value.name,
+      message: maskText(value.message),
+      stack: value.stack === undefined ? undefined : maskText(value.stack),
+    };
   }
   if (value instanceof Date) {
     return Number.isNaN(value.getTime()) ? "Invalid Date" : value.toISOString();
@@ -174,6 +181,15 @@ function convertObject(value: object, path: Set<object>): unknown {
   } finally {
     path.delete(value);
   }
+}
+
+/**
+ * Masks credentialed URLs inside a string. Only strings that contain `://` reach the masker.
+ * @param text string to check
+ * @returns the string with embedded URLs masked
+ */
+function maskText(text: string): string {
+  return text.includes("://") ? maskUrlsInText(text) : text;
 }
 
 /**

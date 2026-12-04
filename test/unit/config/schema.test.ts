@@ -64,6 +64,33 @@ describe("ConfigSchema defaults", () => {
   });
 });
 
+describe("agent.maxSteps", () => {
+  it("defaults to 8", () => {
+    expect(ConfigSchema.parse(minimal).agent.maxSteps).toBe(8);
+  });
+
+  it("accepts the bounds 1 and 50", () => {
+    for (const maxSteps of [1, 50]) {
+      expect(ConfigSchema.parse({ ...minimal, agent: { maxSteps } }).agent.maxSteps).toBe(maxSteps);
+    }
+  });
+
+  it("rejects 0, 51, fractions and non-numbers", () => {
+    for (const maxSteps of [0, 51, 2.5, "8"]) {
+      expect(ConfigSchema.safeParse({ ...minimal, agent: { maxSteps } }).success).toBe(false);
+    }
+  });
+
+  it("is structural, so changing it needs a restart", () => {
+    const base = ConfigSchema.parse(minimal);
+    const next = ConfigSchema.parse({ ...minimal, agent: { maxSteps: 12 } });
+    expect(diffConfig(base, next)).toEqual({
+      changed: ["agent.maxSteps"],
+      structural: ["agent.maxSteps"],
+    });
+  });
+});
+
 describe("ConfigSchema strictness and value checks", () => {
   it("rejects unknown keys at any depth", () => {
     expect(ConfigSchema.safeParse({ ...minimal, surprise: true }).success).toBe(false);

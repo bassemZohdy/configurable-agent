@@ -4,8 +4,11 @@ export const MASK = "***";
 /** Query parameter names whose values are treated as secrets. */
 const SECRET_PARAM = /token|key|password|secret|auth|signature|sig$/i;
 
-/** Finds `scheme://...` runs of URL characters inside free text. */
-const URL_IN_TEXT = /[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]*/gi;
+/** Finds the `scheme://` that starts a URL inside free text. */
+const SCHEME_START = /[a-z][a-z0-9+.-]*:\/\//gi;
+
+/** Characters that end a URL token in free text. */
+const TOKEN_END = /[\s"'<>]/;
 
 /**
  * Tells whether a URL carries a username or a password.
@@ -68,9 +71,89 @@ export function maskUrl(value: string): string {
  * Applies {@link maskUrl} to every URL found inside a piece of free text, such as an
  * error message.
  *
+ * Fails closed for a URL whose password was split by whitespace or a delimiter: when an
+ * unparsable token is followed, before the next scheme, by an `@`, the whole run through
+ * that `@` is replaced by `<scheme>://***`. Parsable URLs and plain prose are left as is.
+ *
  * @param text any text
  * @returns the text with each embedded URL masked
  */
 export function maskUrlsInText(text: string): string {
-  return text.replace(URL_IN_TEXT, (match) => maskUrl(match));
+  let out = "";
+  let pos = 0;
+  for (;;) {
+    SCHEME_START.lastIndex = pos;
+    const found = SCHEME_START.exec(text);
+    if (found === null) {
+      break;
+    }
+    const start = found.index;
+    const end = tokenEnd(text, start + found[0].length);
+    const tail = isSplitCredential(text.slice(start, end))
+      ? credentialTailEnd(text, end)
+      : undefined;
+    out += text.slice(pos, start);
+    if (tail === undefined) {
+      out += maskUrl(text.slice(start, end));
+      pos = end;
+    } else {
+      out += `${found[0]}${MASK}`;
+      pos = tail;
+    }
+  }
+  return out + text.slice(pos);
+}
+
+/**
+ * Finds the end of a URL token that starts before `from`.
+ * @param text the text being scanned
+ * @param from index just after the `://`
+ * @returns the index of the first character that ends the token
+ */
+function tokenEnd(text: string, from: number): number {
+  let end = from;
+  while (end < text.length && !TOKEN_END.test(text.charAt(end))) {
+    end++;
+  }
+  return end;
+}
+
+/**
+ * Tells whether a URL token cannot be parsed and has no `@`, so it may be the front half of a
+ * password that contains a space or a delimiter.
+ * @param token a `scheme://` token from free text
+ * @returns true for such a token
+ */
+function isSplitCredential(token: string): boolean {
+  if (token.includes("@")) {
+    return false;
+  }
+  try {
+    new URL(token);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Finds where a split credential ends: the last `@` before the next scheme or line break,
+ * extended over the non-delimiter run that follows it.
+ * @param text the text being scanned
+ * @param from index where the token ended
+ * @returns the end index, or undefined when no `@` follows before the next scheme
+ */
+function credentialTailEnd(text: string, from: number): number | undefined {
+  SCHEME_START.lastIndex = from;
+  const next = SCHEME_START.exec(text);
+  let limit = next === null ? text.length : next.index;
+  const newline = text.indexOf("\n", from);
+  if (newline !== -1 && newline < limit) {
+    limit = newline;
+  }
+  const at = text.lastIndexOf("@", limit - 1);
+  if (at < from) {
+    return undefined;
+  }
+  return tokenEnd(text, at + 1);
 }

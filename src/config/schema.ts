@@ -307,6 +307,7 @@ export function buildConfigSchema<S extends z.ZodType>(secret: S) {
       .strictObject({
         name: NON_EMPTY.default("agent"),
         instructions: NON_EMPTY.default(DEFAULT_INSTRUCTIONS),
+        maxSteps: z.int().min(1).max(50).default(8),
       })
       .prefault({}),
     llm,

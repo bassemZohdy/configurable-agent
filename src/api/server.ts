@@ -534,7 +534,11 @@ class ApiServer implements HttpServer {
  * Collects a request body, rejecting when it exceeds `maxBytes` or the signal aborts.
  * @returns The body decoded as UTF-8.
  */
-function collectBody(req: IncomingMessage, maxBytes: number, signal: AbortSignal): Promise<string> {
+export function collectBody(
+  req: IncomingMessage,
+  maxBytes: number,
+  signal: AbortSignal,
+): Promise<string> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;

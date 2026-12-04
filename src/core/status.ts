@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { maskUrlsInText } from "./mask.js";
 
 /** Capabilities whose health is tracked by the registry. */
 export type CapabilityName =
@@ -77,7 +78,7 @@ export class StatusRegistry {
       ...current,
       ...patch,
       state: "degraded",
-      reasons: addReason(current.reasons, reason),
+      reasons: addReason(current.reasons, maskUrlsInText(reason)),
     }));
   }
 
@@ -91,7 +92,7 @@ export class StatusRegistry {
     this.mutate(name, (current) => ({
       ...current,
       state: "unavailable",
-      reasons: addReason(current.reasons, reason),
+      reasons: addReason(current.reasons, maskUrlsInText(reason)),
     }));
   }
 
@@ -151,13 +152,14 @@ export class StatusRegistry {
   }
 
   private commit(name: CapabilityName, next: CapabilityStatus): void {
+    const safe = maskStatus(next);
     const previous = this.statuses.get(name);
-    this.statuses.set(name, next);
-    if (previous !== undefined && isDeepStrictEqual(previous, next)) {
+    this.statuses.set(name, safe);
+    if (previous !== undefined && isDeepStrictEqual(previous, safe)) {
       return;
     }
     for (const listener of this.listeners) {
-      listener(name, clone(next));
+      listener(name, clone(safe));
     }
   }
 }
@@ -179,4 +181,56 @@ function addReason(reasons: string[], reason: string): string[] {
  */
 function clone(status: CapabilityStatus): CapabilityStatus {
   return structuredClone(status);
+}
+
+/**
+ * Masks credentials in every free-text field of a status: `desired`, `active`, each reason
+ * (deduplicated after masking) and every string inside `details`.
+ * @param status Status to mask; not modified.
+ * @returns A new status.
+ */
+function maskStatus(status: CapabilityStatus): CapabilityStatus {
+  const masked: CapabilityStatus = {
+    ...status,
+    desired: maskUrlsInText(status.desired),
+    active: maskUrlsInText(status.active),
+    reasons: [...new Set(status.reasons.map((reason) => maskUrlsInText(reason)))],
+  };
+  if (status.details !== undefined) {
+    masked.details = maskDeep(status.details, new Map()) as Record<string, unknown>;
+  }
+  return masked;
+}
+
+/**
+ * Copies a value, masking every string inside it. Shared objects are copied once.
+ * @param value Value to copy; plain data only, as stored in a status.
+ * @param seen Copies already made, so cycles and shared references stay intact.
+ * @returns The masked copy.
+ */
+function maskDeep(value: unknown, seen: Map<object, unknown>): unknown {
+  if (typeof value === "string") {
+    return maskUrlsInText(value);
+  }
+  if (typeof value !== "object" || value === null) {
+    return value;
+  }
+  const existing = seen.get(value);
+  if (existing !== undefined) {
+    return existing;
+  }
+  if (Array.isArray(value)) {
+    const out: unknown[] = [];
+    seen.set(value, out);
+    for (const item of value) {
+      out.push(maskDeep(item, seen));
+    }
+    return out;
+  }
+  const out: Record<string, unknown> = {};
+  seen.set(value, out);
+  for (const [key, child] of Object.entries(value)) {
+    out[key] = maskDeep(child, seen);
+  }
+  return out;
 }

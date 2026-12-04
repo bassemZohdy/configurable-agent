@@ -1,3 +1,5 @@
+import { maskUrlsInText } from "./mask.js";
+
 /**
  * Deterministic resilience primitives: retry with backoff, a circuit breaker, a
  * health probe, timeouts and a reconnect loop. No LLM is involved in any of them.
@@ -24,7 +26,7 @@ export class StartupError extends Error {
    * @param cause Underlying error or message.
    */
   constructor(port: string, setting: string, cause: unknown) {
-    super(`${port}: ${setting}: ${describeError(cause)}`, { cause });
+    super(maskUrlsInText(`${port}: ${setting}: ${describeError(cause)}`), { cause });
     this.name = "StartupError";
     this.port = port;
     this.setting = setting;

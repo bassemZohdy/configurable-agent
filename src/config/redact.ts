@@ -1,18 +1,27 @@
-import { MASK, maskUrlsInText } from "../core/mask.js";
+import { MASK, maskUrl, maskUrlsInText } from "../core/mask.js";
 import type { Config } from "./schema.js";
 
 export { maskUrl } from "../core/mask.js";
+
+/** Matches a value that starts with a URL scheme, such as `postgres://`. */
+const STARTS_WITH_SCHEME = /^[a-z][a-z0-9+.-]*:\/\//i;
 
 /** Matches an scp-like git remote with userinfo, such as `user:token@host:path`. */
 const SCP_USERINFO = /^[^@\s/:]+(:[^@\s/]*)?@([^\s/:@]+:.*)$/;
 
 /**
- * Masks one string leaf: URLs are masked, and an scp-like remote loses its userinfo.
+ * Masks one string leaf: a value that is a URL is masked as a whole, other values have
+ * their embedded URLs masked, and an scp-like remote loses its userinfo.
  *
  * @param value any string from the config
  * @returns the masked string
  */
 function maskLeaf(value: string): string {
+  const trimmed = value.trim();
+  if (STARTS_WITH_SCHEME.test(trimmed)) {
+    // The whole value is one URL: masking it as a unit fails closed on split passwords.
+    return maskUrl(trimmed);
+  }
   if (value.includes("://")) {
     return maskUrlsInText(value);
   }

@@ -195,3 +195,60 @@ describe("StatusRegistry", () => {
     });
   });
 });
+
+describe("StatusRegistry secret masking", () => {
+  const SECRET_URL = "https://user:tok123@host/mcp?api_key=SECRETQ";
+  const LEAK = /tok123|SECRETQ/;
+
+  it("never stores credentials from a reason in get() or snapshot()", () => {
+    const reg = new StatusRegistry();
+    reg.set("tools", base());
+    reg.fail("tools", `down: ${SECRET_URL}`);
+    expect(JSON.stringify(reg.get("tools"))).not.toMatch(LEAK);
+    expect(JSON.stringify(reg.snapshot())).not.toMatch(LEAK);
+    expect(reg.get("tools")?.reasons).toEqual(["down: https://***@host/mcp?api_key=***"]);
+  });
+
+  it("masks desired, active and every string inside details", () => {
+    const reg = new StatusRegistry();
+    reg.set("llm", base());
+    reg.degrade("llm", "slow", {
+      desired: SECRET_URL,
+      active: SECRET_URL,
+      details: { nested: { url: SECRET_URL }, list: [SECRET_URL], count: 3 },
+    });
+    const status = reg.get("llm");
+    expect(JSON.stringify(status)).not.toMatch(LEAK);
+    expect(status?.details).toEqual({
+      nested: { url: "https://***@host/mcp?api_key=***" },
+      list: ["https://***@host/mcp?api_key=***"],
+      count: 3,
+    });
+  });
+
+  it("masks the update() path and the set() path too", () => {
+    const reg = new StatusRegistry();
+    reg.set("state", { ...base(), reasons: [`old ${SECRET_URL}`] });
+    reg.update("state", { active: SECRET_URL });
+    expect(JSON.stringify(reg.get("state"))).not.toMatch(LEAK);
+  });
+
+  it("keeps listener payloads free of credentials", () => {
+    const reg = new StatusRegistry();
+    const payloads: unknown[] = [];
+    reg.onChange((_name, status) => payloads.push(status));
+    reg.set("tools", base());
+    reg.fail("tools", `down: ${SECRET_URL}`);
+    reg.degrade("tools", "again", { details: { url: SECRET_URL } });
+    expect(payloads.length).toBeGreaterThan(0);
+    expect(JSON.stringify(payloads)).not.toMatch(LEAK);
+  });
+
+  it("dedupes reasons on the masked text", () => {
+    const reg = new StatusRegistry();
+    reg.set("llm", base());
+    reg.fail("llm", "refused https://u:tok1@h/x");
+    reg.fail("llm", "refused https://u:tok2@h/x");
+    expect(reg.get("llm")?.reasons).toEqual(["refused https://***@h/x"]);
+  });
+});

@@ -1,4 +1,5 @@
 import { MCPClient } from "@mastra/mcp";
+import { maskUrlsInText } from "../../core/mask.js";
 import type { AgentTool, Logger, ToolContext, ToolProvider } from "../../core/ports.js";
 import { CircuitBreaker, HealthProbe, StartupError, withTimeout } from "../../core/resilience.js";
 import type { StatusRegistry } from "../../core/status.js";
@@ -135,7 +136,7 @@ export class McpToolProvider implements ToolProvider {
     const listed = await client.listToolsWithErrors();
     const error = listed.errors[this.id];
     if (error !== undefined) {
-      throw new Error(error);
+      throw new Error(maskUrlsInText(error));
     }
     const definitions = await client.listToolDefinitions();
     const executors = listed.tools as Record<string, { execute?: unknown }>;
@@ -217,12 +218,13 @@ export class McpToolProvider implements ToolProvider {
 }
 
 /**
- * Renders an unknown thrown value as text.
+ * Renders an unknown thrown value as text, with credentialed URLs masked. Server messages
+ * may echo the endpoint, so every message leaving this adapter goes through here.
  * @param err Error or other value.
- * @returns The error message, or the stringified value.
+ * @returns The masked error message, or the masked stringified value.
  */
 function describeError(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
+  return maskUrlsInText(err instanceof Error ? err.message : String(err));
 }
 
 /**
@@ -286,7 +288,7 @@ export class McpToolRegistry {
         desired: this.desired(),
         active: "none",
         state: "unavailable",
-        reasons: [err instanceof Error ? err.message : String(err)],
+        reasons: [describeError(err)],
       });
       throw err;
     }
@@ -299,7 +301,10 @@ export class McpToolRegistry {
         healthyThreshold: 1,
         onHealthy: () => undefined,
         onUnhealthy: (err) =>
-          this.opts.logger.debug("mcp re-list failed", { server: provider.id, error: String(err) }),
+          this.opts.logger.debug("mcp re-list failed", {
+            server: provider.id,
+            error: maskUrlsInText(String(err)),
+          }),
       });
       probe.start();
       this.probes.push(probe);

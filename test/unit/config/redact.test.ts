@@ -247,3 +247,43 @@ describe("redactConfig URL coverage", () => {
     expect(output).toContain("***@github.com:org/repo.git");
   });
 });
+
+describe("tokenisation of credentialed URLs", () => {
+  it("masks a URL leaf whose password contains a space, leaving no tail", () => {
+    const { config } = fixture();
+    if (config.llm.primary === undefined) {
+      throw new Error("fixture has no primary endpoint");
+    }
+    config.llm.primary.baseUrl = "postgres://u:pa ss@host/db";
+    expect(redactConfig(config).llm.primary?.baseUrl).toBe("postgres://***@host/db");
+  });
+
+  it("masks a URL leaf whose password contains a double quote", () => {
+    const { config } = fixture();
+    if (config.llm.primary === undefined) {
+      throw new Error("fixture has no primary endpoint");
+    }
+    config.llm.primary.baseUrl = 'https://u:p"x@host/';
+    const out = redactConfig(config).llm.primary?.baseUrl ?? "";
+    expect(out).toBe("https://***@host/");
+    expect(out).not.toMatch(/x@|ss@/);
+  });
+
+  it("fails closed for a spaced password embedded in free text", () => {
+    expect(maskUrlsInText("connect postgres://u:pa ss@host/db now")).toBe(
+      "connect postgres://*** now",
+    );
+  });
+
+  it("keeps ordinary URLs readable and masks only the credentialed one", () => {
+    expect(
+      maskUrlsInText("See https://docs.example.com/guide and https://u:tok@h/x for help"),
+    ).toBe("See https://docs.example.com/guide and https://***@h/x for help");
+  });
+
+  it("leaves an email address that is not part of a URL alone", () => {
+    expect(maskUrlsInText("See https://docs.example.com/guide and email bob@x.com")).toBe(
+      "See https://docs.example.com/guide and email bob@x.com",
+    );
+  });
+});

@@ -668,3 +668,14 @@ describe("BackoffLoop", () => {
     ).toThrow(RangeError);
   });
 });
+
+describe("StartupError secret masking", () => {
+  it("masks credentials in its message and keeps the cause attached", () => {
+    const cause = new Error("connect failed https://user:tok123@host/db?token=SECRETQ");
+    const err = new StartupError("state", "DATABASE_URL", cause);
+    expect(err.message).toBe("state: DATABASE_URL: connect failed https://***@host/db?token=***");
+    expect(err.message).not.toMatch(/tok123|SECRETQ/);
+    expect(err.stack ?? "").not.toMatch(/tok123|SECRETQ/);
+    expect(err.cause).toBe(cause);
+  });
+});

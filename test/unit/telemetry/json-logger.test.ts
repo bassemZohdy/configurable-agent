@@ -261,3 +261,34 @@ describe("createJsonLogger", () => {
     });
   });
 });
+
+describe("createJsonLogger secret masking in string values", () => {
+  it("masks credentialed URLs in msg", () => {
+    const { logger, parsed } = harness();
+    logger.info("connect https://u:tok123@host/x failed");
+    expect(parsed()[0]?.msg).toBe("connect https://***@host/x failed");
+    expect(JSON.stringify(parsed())).not.toMatch(/tok123/);
+  });
+
+  it("masks credentialed URLs in a nested field", () => {
+    const { logger, parsed } = harness();
+    logger.info("call", { target: { endpoints: ["postgres://app:pw987@db/d"] } });
+    expect(JSON.stringify(parsed())).not.toMatch(/pw987/);
+    expect(parsed()[0]).toMatchObject({ target: { endpoints: ["postgres://***@db/d"] } });
+  });
+
+  it("masks credentials in an Error's message and stack", () => {
+    const { logger, lines } = harness();
+    logger.error("failed", { err: new Error("boom https://u:tok123@host/x") });
+    expect(lines[0]).not.toMatch(/tok123/);
+    const err = JSON.parse(lines[0] ?? "{}").err as { message: string; stack: string };
+    expect(err.message).toBe("boom https://***@host/x");
+    expect(err.stack).toContain("boom https://***@host/x");
+  });
+
+  it("leaves strings without :// untouched", () => {
+    const { logger, parsed } = harness();
+    logger.info("plain user@example.com text");
+    expect(parsed()[0]?.msg).toBe("plain user@example.com text");
+  });
+});
