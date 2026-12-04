@@ -255,7 +255,7 @@ describe("tokenisation of credentialed URLs", () => {
       throw new Error("fixture has no primary endpoint");
     }
     config.llm.primary.baseUrl = "postgres://u:pa ss@host/db";
-    expect(redactConfig(config).llm.primary?.baseUrl).toBe("postgres://***@host/db");
+    expect(redactConfig(config).llm.primary?.baseUrl).toBe("postgres://***");
   });
 
   it("masks a URL leaf whose password contains a double quote", () => {
@@ -281,9 +281,105 @@ describe("tokenisation of credentialed URLs", () => {
     ).toBe("See https://docs.example.com/guide and https://***@h/x for help");
   });
 
-  it("leaves an email address that is not part of a URL alone", () => {
+  it("masks a URL followed later on its line by an email, which is over-masking by design", () => {
     expect(maskUrlsInText("See https://docs.example.com/guide and email bob@x.com")).toBe(
-      "See https://docs.example.com/guide and email bob@x.com",
+      "See https://***",
     );
+  });
+
+  it("leaves a normal URL readable when no @ follows it on its line", () => {
+    expect(maskUrlsInText("See https://docs.example.com/guide\nmail bob@x.com")).toBe(
+      "See https://docs.example.com/guide\nmail bob@x.com",
+    );
+  });
+
+  it("masks a normal credentialed URL with nothing suspicious after it", () => {
+    expect(maskUrlsInText("open https://u:tok@h/x now")).toBe("open https://***@h/x now");
+  });
+
+  it("masks a second @ hidden after a parsable URL token", () => {
+    expect(maskUrlsInText("try https://host:8080 pass@word@real/db now")).toBe(
+      "try https://*** now",
+    );
+  });
+
+  it("masks a password split by a space when the password contains a second @", () => {
+    expect(maskUrlsInText("connect postgres://u:pa ss@x@host/db now")).toBe(
+      "connect postgres://*** now",
+    );
+  });
+
+  it("masks a redis password split by a space", () => {
+    expect(maskUrlsInText("start redis://user:p w@h:6379 ok")).toBe("start redis://*** ok");
+  });
+
+  it("masks a URL then a credentialed URL when they are separated by prose", () => {
+    expect(maskUrlsInText("https://a.example then https://u:tok@h/x")).toBe(
+      "https://a.example then https://***@h/x",
+    );
+  });
+
+  it("masks a credentialed URL that follows a plain one with no space issue", () => {
+    expect(maskUrlsInText("https://docs.example.com/guide postgres://u:p@db/x")).toBe(
+      "https://docs.example.com/guide postgres://***@db/x",
+    );
+  });
+
+  it("masks config leaves that carry a second @ after a split password", () => {
+    const { config } = fixture();
+    if (config.llm.primary === undefined) {
+      throw new Error("fixture has no primary endpoint");
+    }
+    config.llm.primary.baseUrl = "postgres://u:pa ss@x@host/db";
+    expect(redactConfig(config).llm.primary?.baseUrl).toBe("postgres://***");
+  });
+
+  it("masks config leaves with a space after a parsable URL", () => {
+    const { config } = fixture();
+    if (config.llm.primary === undefined) {
+      throw new Error("fixture has no primary endpoint");
+    }
+    config.llm.primary.baseUrl = "https://host:8080 pass@word@real/db";
+    expect(redactConfig(config).llm.primary?.baseUrl).toBe("https://***");
+  });
+
+  it("masks a config leaf with a space-split redis password", () => {
+    const { config } = fixture();
+    if (config.llm.primary === undefined) {
+      throw new Error("fixture has no primary endpoint");
+    }
+    config.llm.primary.baseUrl = "redis://user:p w@h:6379";
+    expect(redactConfig(config).llm.primary?.baseUrl).toBe("redis://***");
+  });
+
+  it("masks every URL in a config leaf that mixes plain and credentialed URLs", () => {
+    const { config } = fixture();
+    if (config.llm.primary === undefined) {
+      throw new Error("fixture has no primary endpoint");
+    }
+    config.llm.primary.baseUrl = "https://a.example then https://u:tok@h/x";
+    const out = redactConfig(config).llm.primary?.baseUrl ?? "";
+    expect(out).toBe("https://a.example then https://***@h/x");
+    expect(out).not.toMatch(/tok/);
+  });
+
+  it("masks a config leaf where a plain URL is followed by a credentialed one", () => {
+    const { config } = fixture();
+    if (config.llm.primary === undefined) {
+      throw new Error("fixture has no primary endpoint");
+    }
+    config.llm.primary.baseUrl = "https://docs.example.com/guide postgres://u:p@db/x";
+    expect(redactConfig(config).llm.primary?.baseUrl).toBe(
+      "https://docs.example.com/guide postgres://***@db/x",
+    );
+  });
+
+  it("masks a config leaf that is prose with an email after a URL", () => {
+    const { config } = fixture();
+    if (config.llm.primary === undefined) {
+      throw new Error("fixture has no primary endpoint");
+    }
+    config.llm.primary.baseUrl = "see https://x.com or mail bob@x.com";
+    expect(redactConfig(config).llm.primary?.baseUrl).toBe("see https://***");
   });
 });

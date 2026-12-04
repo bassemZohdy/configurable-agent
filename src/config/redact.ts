@@ -18,12 +18,11 @@ const SCP_USERINFO = /^[^@\s/:]+(:[^@\s/]*)?@([^\s/:@]+:.*)$/;
  */
 function maskLeaf(value: string): string {
   const trimmed = value.trim();
-  if (STARTS_WITH_SCHEME.test(trimmed)) {
-    // The whole value is one URL: masking it as a unit fails closed on split passwords.
-    return maskUrl(trimmed);
-  }
-  if (value.includes("://")) {
-    return maskUrlsInText(value);
+  // A value that is one URL with no whitespace is masked as a unit; the free-text pass runs
+  // on the result in every case, so text around a URL can never bypass the masking.
+  const whole = STARTS_WITH_SCHEME.test(trimmed) && !/\s/.test(trimmed) ? maskUrl(trimmed) : value;
+  if (whole.includes("://")) {
+    return maskUrlsInText(whole);
   }
   const scp = SCP_USERINFO.exec(value);
   return scp === null ? value : `${MASK}@${scp[2]}`;

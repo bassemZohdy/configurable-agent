@@ -71,9 +71,10 @@ export function maskUrl(value: string): string {
  * Applies {@link maskUrl} to every URL found inside a piece of free text, such as an
  * error message.
  *
- * Fails closed for a URL whose password was split by whitespace or a delimiter: when an
- * unparsable token is followed, before the next scheme, by an `@`, the whole run through
- * that `@` is replaced by `<scheme>://***`. Parsable URLs and plain prose are left as is.
+ * Fails closed: when an `@` appears after a URL token, before the next `scheme://` or line
+ * break, the text from the token start through the end of the last non-whitespace run that
+ * holds that `@` becomes `<scheme>://***`. This catches a password split by a space or a
+ * delimiter. It also masks prose such as `see https://x.com or mail bob@x.com`, by design.
  *
  * @param text any text
  * @returns the text with each embedded URL masked
@@ -89,9 +90,7 @@ export function maskUrlsInText(text: string): string {
     }
     const start = found.index;
     const end = tokenEnd(text, start + found[0].length);
-    const tail = isSplitCredential(text.slice(start, end))
-      ? credentialTailEnd(text, end)
-      : undefined;
+    const tail = suspiciousTailEnd(text, end);
     out += text.slice(pos, start);
     if (tail === undefined) {
       out += maskUrl(text.slice(start, end));
@@ -119,31 +118,32 @@ function tokenEnd(text: string, from: number): number {
 }
 
 /**
- * Tells whether a URL token cannot be parsed and has no `@`, so it may be the front half of a
- * password that contains a space or a delimiter.
- * @param token a `scheme://` token from free text
- * @returns true for such a token
+ * Finds the end of a suspicious span after a URL token: the last `@` before the next
+ * scheme or line break, extended over the non-whitespace run that holds it.
+ * @param text the text being scanned
+ * @param from index where the token ended
+ * @returns the end index, or undefined when no `@` follows the token in its span
  */
-function isSplitCredential(token: string): boolean {
-  if (token.includes("@")) {
-    return false;
+function suspiciousTailEnd(text: string, from: number): number | undefined {
+  const limit = spanLimit(text, from);
+  const at = text.lastIndexOf("@", limit - 1);
+  if (at < from) {
+    return undefined;
   }
-  try {
-    new URL(token);
-    return false;
-  } catch {
-    return true;
+  let end = at + 1;
+  while (end < text.length && !/\s/.test(text.charAt(end))) {
+    end++;
   }
+  return end;
 }
 
 /**
- * Finds where a split credential ends: the last `@` before the next scheme or line break,
- * extended over the non-delimiter run that follows it.
+ * Finds where the span after a URL token stops: the next scheme, or a line break.
  * @param text the text being scanned
  * @param from index where the token ended
- * @returns the end index, or undefined when no `@` follows before the next scheme
+ * @returns the index where the span ends
  */
-function credentialTailEnd(text: string, from: number): number | undefined {
+function spanLimit(text: string, from: number): number {
   SCHEME_START.lastIndex = from;
   const next = SCHEME_START.exec(text);
   let limit = next === null ? text.length : next.index;
@@ -151,9 +151,5 @@ function credentialTailEnd(text: string, from: number): number | undefined {
   if (newline !== -1 && newline < limit) {
     limit = newline;
   }
-  const at = text.lastIndexOf("@", limit - 1);
-  if (at < from) {
-    return undefined;
-  }
-  return tokenEnd(text, at + 1);
+  return limit;
 }
