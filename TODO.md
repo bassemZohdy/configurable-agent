@@ -28,7 +28,7 @@ Task CA-2: the LLM is always an external OpenAI-compatible API (ADR 0008). Branc
 - [x] Docs: README, CHANGELOG, HANDOFF, `.env.example`, skills, config schema regenerated (1h)
 - [x] Verify: lint, typecheck, unit, build, integration, failure and recovery suites, image build (see HANDOFF)
 
-Still open (see HANDOFF, "What is not finished"):
+Compose smoke test passed on 2026-12-05 (see HANDOFF). Open: the original brief was unavailable, so the final check is partial.
 
-- [ ] Compose smoke test: `up --build`, then `migrate`, `ingest`, `reindex` as one-off commands
-- [x] Final check against the brief, partial: the original brief is unavailable, so the ADR quotes and HANDOFF rules stood in for it (see HANDOFF)
+- [x] Compose smoke test: `up`, then `migrate`, `ingest`, `reindex` as one-off commands
+- [x] Final check against the brief, partial: the ADR quotes and HANDOFF rules stood in for it (see HANDOFF)

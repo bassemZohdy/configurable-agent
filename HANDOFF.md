@@ -44,11 +44,20 @@ Verified on 2026-12-05 at commit `aa33c19` (CA-2 and CA-4 merged):
 - CI run 47480211561 (manual trigger on `main`): the `test` job (lint, typecheck, unit with coverage, build, integration) and the `image` job (default target, `linux/amd64` and `linux/arm64`) both passed. So CI and multi-arch are done.
 - The image was not built locally: the session's network does not allow `deb.debian.org` (runtime apt step) or `huggingface.co` (baked embedder). Docker Hub also rate-limited anonymous pulls; `mirror.gcr.io` worked for `pgvector/pgvector:pg17`.
 
+Compose stack and image, verified on 2026-12-05 (amd64, built locally from the unmodified `docker/Dockerfile` without `--target`, 939 MB):
+
+- `docker compose up` starts Postgres and the agent service, both healthy, with the read-only root filesystem, `cap_drop: ALL` and `no-new-privileges`.
+- `/ready` returns 200; `/capabilities` reports `state: postgres`, `vectors: pgvector`, `embeddings: local:fastembed/bge-small-en-v1.5`, `llm: primary` and `skills: loaded(1)`, all `ok`; the baked embedder loads inside the image.
+- A chat completion returned the model's reply; `/capabilities` without the token returned 401.
+- `migrate`, `ingest` and `reindex` run as one-off `compose run` commands and exit 0 (`schemaVersion` 2; zero documents because the example config has no sources).
+- `docker compose stop agent` exits 0 with `shutdown complete`.
+- The first line of the embedder's start-up output shows an ONNX runtime warning (`Failed to persist telemetry device ID`) because the filesystem is read-only. It is harmless noise.
+- Not run locally: arm64 (CI builds it) and a real LLM (a minimal local OpenAI-compatible stub answered).
+- Building in this sandbox needed workarounds that are not in the repo: a base image with the proxy CA, `NODE_USE_ENV_PROXY=1`, apt over HTTPS, and build args for the proxy. The Dockerfile itself needed no change. The session environment `configurable-agent` allows `deb.debian.org`, `huggingface.co`, `us.aws.cdn.hf.co` and `cas-server.xethub.hf.co`; the last two are where the embedding model is actually served from.
+
 Remaining:
 
-1. **Compose, the image part:** `docker compose -f docker/compose.yaml up --build`, then run `migrate`, `ingest` and `reindex` as one-off commands. Needs a machine that can build the image.
-   Checked without the image on 2026-12-05: `docker compose config` accepts the file and refuses to start without `AUTH_TOKEN`; the Compose `postgres` service starts healthy; `migrate` (run twice) against it exits 0 at schema version 2 and creates no SQLite file. `ingest` and `reindex` exited 1 with the expected `startup failed: embeddings` line because this session could not download the embedding model (the image bakes it in). The agent service itself, its read-only filesystem and dropped capabilities were not run.
-2. **Final check** against the original brief, line by line, citing a test or command output for each requirement.
+1. Nothing blocks the CA-1 or CA-2 work. The original brief was not available, so the final check below is partial.
 
 ## Evidence for the rules below (integration suites, all passing on 2026-12-05)
 
@@ -82,7 +91,7 @@ The brief itself is not available. On 2026-12-05 the owner chose to treat the re
 | Vectors in the same database by default | Met on Postgres (pgvector); on libSQL vectors are in `vectors.db` beside `agent.db` (ADR 0007) | `test/conformance/vectors.test.ts` on libSQL and pgvector |
 | The rules in the section below | Met | table above, all integration suites passing |
 
-Not verified here: the image build and the Compose stack with the agent service (see "What is not finished"), and OTLP export against a vendor collector. `test/failure/otlp-export.test.ts` runs the built service against a local HTTP receiver (it checks paths and that no secret or prompt text is present, but does not decode the protobuf).
+Not verified here: OTLP export against a vendor collector. `test/failure/otlp-export.test.ts` runs the built service against a local HTTP receiver (it checks paths and that no secret or prompt text is present, but does not decode the protobuf).
 
 ## Rules the tests must prove
 
