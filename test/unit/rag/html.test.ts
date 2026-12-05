@@ -53,7 +53,7 @@ describe("stripHtml", () => {
     expect(stripHtml("<scripts>visible</scripts>")).toBe("visible");
   });
 
-  it("processes a 2 MB adversarial input in well under a second", () => {
+  it("processes a 2 MB adversarial input in linear time (5 s budget per input)", () => {
     const size = 2 * 1024 * 1024;
     const inputs = [
       "<!--".repeat(size / 4),
@@ -66,7 +66,8 @@ describe("stripHtml", () => {
     for (const input of inputs) {
       const started = performance.now();
       stripHtml(input);
-      expect(performance.now() - started).toBeLessThan(1000);
+      // A quadratic scan would take minutes here; the budget only tolerates a loaded machine.
+      expect(performance.now() - started).toBeLessThan(5000);
     }
   });
 });

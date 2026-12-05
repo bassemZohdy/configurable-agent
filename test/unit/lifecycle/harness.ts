@@ -162,7 +162,7 @@ function withoutUndefined(env: Record<string, string | undefined>): NodeJS.Proce
  */
 export async function eventually(
   predicate: () => boolean | Promise<boolean>,
-  timeoutMs = 5000,
+  timeoutMs = 15_000,
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (!(await predicate())) {

@@ -12,6 +12,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { Mastra } from "@mastra/core/mastra";
+import type { ObservabilityEntrypoint } from "@mastra/core/observability";
 import { createStep, createWorkflow } from "@mastra/core/workflows";
 import type { LibSQLStore } from "@mastra/libsql";
 import { z } from "zod";
@@ -105,6 +106,11 @@ export interface RunServiceDeps {
   recoveryScanIntervalMs?: number;
   /** How long a run must show no activity before recovery takes it. Default 2000. */
   recoveryGraceMs?: number;
+  /**
+   * Mastra observability entry point (see `buildTraceObservability`), passed to `new Mastra`.
+   * Undefined disables trace export.
+   */
+  observability?: unknown;
   /**
    * How old a claim without a workflow run must be before it counts as orphaned and is started
    * again. Must exceed the time a live start needs to create its workflow run. Default 5000.
@@ -461,6 +467,7 @@ export async function createRunService(deps: RunServiceDeps): Promise<RunService
       workflowGraceMs: deps.recoveryGraceMs ?? 2_000,
       workflowScanIntervalMs: deps.recoveryScanIntervalMs ?? 30_000,
     },
+    observability: deps.observability as ObservabilityEntrypoint | undefined,
   });
   await mastra.startWorkers();
   return new RunServiceImpl(deps, workflow, mastra, storage, aborts);

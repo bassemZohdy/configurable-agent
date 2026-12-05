@@ -188,7 +188,8 @@ export class FakeIndex implements IngestIndex {
   readonly failUpsertFor = new Set<string>();
   private readonly store = new Map<string, Array<{ id: string; text: string }>>();
 
-  assertCompatible(): void {
+  async assertCompatible(): Promise<void> {
+    await Promise.resolve();
     if (this.incompatible !== undefined) {
       throw new Error(this.incompatible);
     }

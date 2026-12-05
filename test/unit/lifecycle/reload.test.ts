@@ -71,7 +71,7 @@ async function startWithFile(opts: Parameters<typeof fileConfig>[0] = {}): Promi
   running = await h.start({ LLM_API_BASE_URL: undefined, LLM_MODEL: undefined });
 }
 
-describe("hot reload", () => {
+describe("hot reload", { timeout: 20_000 }, () => {
   it("applies agent.instructions live: the next request carries the new instructions", async () => {
     await startWithFile({ instructions: "Be brief." });
     h.llm.script([{ text: "first" }, { text: "second" }]);

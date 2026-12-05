@@ -57,7 +57,10 @@ afterEach(async () => {
   rmSync(recordFile, { force: true });
 });
 
-describe("McpToolRegistry status", () => {
+/** Spawning real stdio servers under a parallel run can take seconds; give each test room. */
+const SPAWN_TIMEOUT_MS = 20_000;
+
+describe("McpToolRegistry status", { timeout: SPAWN_TIMEOUT_MS }, () => {
   it("reports ok with desired and active none when no server is configured", async () => {
     const { reg } = build([]);
     await reg.startAll();

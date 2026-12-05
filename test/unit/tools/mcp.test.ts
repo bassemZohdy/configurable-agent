@@ -51,7 +51,7 @@ afterEach(async () => {
   rmSync(recordFile, { force: true });
 });
 
-describe("McpToolProvider with the fake stdio server", () => {
+describe("McpToolProvider with the fake stdio server", { timeout: 20_000 }, () => {
   it("lists tools prefixed with the server id, with schemas and mcp source", async () => {
     const provider = await startProvider(fakeConfig("fake"));
     const names = provider

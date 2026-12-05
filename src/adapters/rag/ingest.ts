@@ -6,7 +6,7 @@ import { chunkText } from "./chunk.js";
 /** Vector index as seen by the ingest job. Implemented by the guarded vector index. */
 export interface IngestIndex {
   /** Throws when the index was built with a different embedding model. */
-  assertCompatible(): void;
+  assertCompatible(): Promise<void>;
   /** Stores chunks; ids must be stable so re-ingesting overwrites them. */
   upsertChunks(
     chunks: Array<{ id: string; text: string; metadata: Record<string, unknown> }>,
@@ -279,7 +279,7 @@ export class IngestJob {
     const sources = this.opts.sources();
     const settings = this.opts.settings();
     const chunking = this.opts.chunking();
-    const incompatibility = this.checkIndex();
+    const incompatibility = await this.checkIndex();
     if (incompatibility !== undefined) {
       this.log.warn("rag ingest skipped: index is incompatible", { reason: incompatibility });
       await this.publish("degraded", [incompatibility], sources, "none");
@@ -320,10 +320,14 @@ export class IngestJob {
     return { ...counts, quarantined: stats.quarantined, removed };
   }
 
-  /** Returns the index incompatibility message, or undefined when the index is usable. */
-  private checkIndex(): string | undefined {
+  /**
+   * Checks the index with the vector store, which may be remote.
+   *
+   * @returns the index incompatibility message, or undefined when the index is usable
+   */
+  private async checkIndex(): Promise<string | undefined> {
     try {
-      this.opts.index.assertCompatible();
+      await this.opts.index.assertCompatible();
       return undefined;
     } catch (err) {
       return describe(err);

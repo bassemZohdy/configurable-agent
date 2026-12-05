@@ -71,6 +71,7 @@ const ENV_BINDINGS: readonly EnvBinding[] = [
   { name: "EMBEDDINGS_MODEL", path: "embeddings.api.model", kind: "text" },
   { name: "EMBEDDINGS_CACHE_DIR", path: "embeddings.local.cacheDir", kind: "text" },
   { name: "DATABASE_URL", path: "state.databaseUrl", kind: "secret" },
+  { name: "DATA_DIR", path: "state.dataDir", kind: "text" },
   { name: "VECTOR_URL", path: "vectors.url", kind: "text" },
   { name: "SKILLS_DIRS", path: "skills.dirs", kind: "list" },
   { name: "OTEL_EXPORTER_OTLP_ENDPOINT", path: "telemetry.otlpEndpoint", kind: "text" },

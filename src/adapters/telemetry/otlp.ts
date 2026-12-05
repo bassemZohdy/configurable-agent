@@ -12,6 +12,7 @@ import {
   type LogRecordExporter,
   type ReadableLogRecord,
 } from "@opentelemetry/sdk-logs";
+import { maskUrlsInText } from "../../core/mask.js";
 import type { LogFields, Logger, LogLevel } from "../../core/ports.js";
 import { StartupError } from "../../core/resilience.js";
 import type { StatusRegistry } from "../../core/status.js";
@@ -183,7 +184,7 @@ export class OtlpLogSink {
       return;
     }
     const text = reason instanceof Error ? reason.message : String(reason);
-    this.status.degrade(CAPABILITY, `otlp export failed: ${text}`);
+    this.status.degrade(CAPABILITY, `otlp export failed: ${maskUrlsInText(text)}`);
   }
 }
 

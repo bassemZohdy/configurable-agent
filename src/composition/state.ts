@@ -38,7 +38,8 @@ export async function buildState(
     await store.migrate();
   } catch (cause) {
     await store.close().catch(() => undefined);
-    throw new StartupError("state", setting, cause);
+    // The store already names its port and setting; wrapping it again doubles the prefix.
+    throw cause instanceof StartupError ? cause : new StartupError("state", setting, cause);
   }
   rt.stack.add("state", () => store.close());
   if (store instanceof PostgresStateStore && opts.monitor !== false) {

@@ -4,6 +4,7 @@
  * resources they create; the lifecycle wires them together.
  */
 import type { Config } from "../config/schema.js";
+import { maskUrlsInText } from "../core/mask.js";
 import type { Embedder, Logger } from "../core/ports.js";
 import { StatusRegistry } from "../core/status.js";
 
@@ -63,6 +64,11 @@ export interface Runtime {
   restartRequired: boolean;
   /** True while the service is shutting down. */
   draining: boolean;
+  /**
+   * True when `skills.dirs` is the built-in default, so a missing folder is skipped rather than
+   * failing startup. Set by the lifecycle from the configuration sources.
+   */
+  skillDirsOptional: boolean;
   /** Test seams. Production leaves them empty. */
   readonly seams: Seams;
 }
@@ -90,6 +96,7 @@ export function createRuntime(config: Config, logger: Logger, seams: Seams = {})
     stack: new TeardownStack(logger),
     restartRequired: false,
     draining: false,
+    skillDirsOptional: false,
     seams,
   };
 }
@@ -101,5 +108,5 @@ export function createRuntime(config: Config, logger: Logger, seams: Seams = {})
  * @returns the error message, or the string form
  */
 export function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return maskUrlsInText(error instanceof Error ? error.message : String(error));
 }

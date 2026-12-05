@@ -11,7 +11,6 @@ import {
   type RagSourceConfig,
 } from "../adapters/rag/sources.js";
 import type { GuardedVectorIndex } from "../adapters/vectors/index-meta.js";
-import { EmbeddingMismatchError } from "../adapters/vectors/index-meta.js";
 import type { RagSource, StateStore } from "../core/ports.js";
 import type { Runtime } from "./runtime.js";
 
@@ -24,36 +23,21 @@ export interface RagDeps {
 }
 
 /**
- * Index as the ingest job sees it. The job checks compatibility synchronously, so the adapter
- * caches the result of an async check made just before each cycle.
+ * Index as the ingest job sees it: a pass-through to the guarded index, with the job's name for
+ * document deletion.
  */
-class CachedIngestIndex implements IngestIndex {
-  private mismatch: string | undefined = "index compatibility has not been checked";
-
+class PassThroughIngestIndex implements IngestIndex {
   /** @param index the guarded index */
   constructor(private readonly index: GuardedVectorIndex) {}
 
   /**
-   * Refreshes the cached compatibility from the metadata table.
+   * Checks the index compatibility against the metadata table.
    *
-   * @returns resolves once the cache is refreshed
+   * @returns resolves when the index can be written
+   * @throws EmbeddingMismatchError when the index was built with another model
    */
-  async refresh(): Promise<void> {
-    const compatibility = await this.index.compatibility();
-    this.mismatch = compatibility.compatible
-      ? undefined
-      : new EmbeddingMismatchError(this.index.name, compatibility).message;
-  }
-
-  /**
-   * Throws when the cached compatibility says the index cannot be written.
-   *
-   * @throws Error with the mismatch message
-   */
-  assertCompatible(): void {
-    if (this.mismatch !== undefined) {
-      throw new Error(this.mismatch);
-    }
+  assertCompatible(): Promise<void> {
+    return this.index.assertCompatible();
   }
 
   /**
@@ -152,7 +136,7 @@ export class RagRuntime {
     if (index === undefined) {
       throw new Error("embeddings are not available; the ingest job cannot run");
     }
-    const adapter = new CachedIngestIndex(index);
+    const adapter = new PassThroughIngestIndex(index);
     const state = this.deps.state;
     this.jobInstance = new IngestJob({
       db: state,
@@ -162,8 +146,7 @@ export class RagRuntime {
       settings: () => this.rt.config.rag.ingest,
       status: this.rt.status,
       logger: this.rt.logger,
-      leader: async <T>(fn: () => Promise<T>): Promise<T | undefined> => {
-        await adapter.refresh();
+      leader: <T>(fn: () => Promise<T>): Promise<T | undefined> => {
         return state.kind === "postgres" ? state.withLock("ingest", () => fn()) : fn();
       },
     });

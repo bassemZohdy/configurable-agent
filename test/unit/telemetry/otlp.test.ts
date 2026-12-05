@@ -120,6 +120,29 @@ describe("OtlpLogSink", () => {
     await sink.shutdown();
   });
 
+  it("masks credentials in an export failure before it reaches the status", async () => {
+    const status = new StatusRegistry();
+    status.set("telemetry", { desired: "otlp", active: "otlp", state: "ok", reasons: [] });
+    const exporter = fakeExporter(() => ({
+      code: 1,
+      error: new Error("POST https://collector:hunter2pw@otel.test:4318/v1/logs refused"),
+    }));
+    const sink = new OtlpLogSink({
+      endpoint: "http://collector.test:4318",
+      serviceName: "svc",
+      level: "debug",
+      status,
+      exporter,
+      flushTimeoutMs: 1000,
+    });
+    sink.emit("info", "hello", {});
+    await sink.flush();
+    const reasons = status.get("telemetry")?.reasons ?? [];
+    expect(reasons).toHaveLength(1);
+    expect(reasons[0]).not.toContain("hunter2pw");
+    await sink.shutdown();
+  });
+
   it("drops records below its level", async () => {
     const status = new StatusRegistry();
     status.set("telemetry", { desired: "otlp", active: "otlp", state: "ok", reasons: [] });

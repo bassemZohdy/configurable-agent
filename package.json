@@ -18,7 +18,8 @@
     "format": "biome check --write .",
     "test": "vitest run --project unit",
     "test:integration": "vitest run --project integration",
-    "test:coverage": "vitest run --project unit --coverage"
+    "test:coverage": "vitest run --project unit --coverage",
+    "schema:generate": "npm run build && node scripts/generate-config-schema.mjs"
   },
   "dependencies": {
     "@libsql/client": "0.18.0",

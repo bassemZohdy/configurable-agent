@@ -127,6 +127,24 @@ describe("createAgentRuntime: plain answers and tool rounds", () => {
   });
 });
 
+describe("createAgentRuntime: profile of the answer", () => {
+  it("reports the profile that answered when the LLM fails over during the request", async () => {
+    // The first call is answered after the LLM has switched to the reduced (SLM) endpoint.
+    class FailingOver extends ScriptedLlm {
+      override async chat(req: Parameters<ScriptedLlm["chat"]>[0]) {
+        const reply = await super.chat(req);
+        this.setProfile("reduced");
+        return reply;
+      }
+    }
+    const llm = new FailingOver([{ text: "served by the small model" }]);
+    const runtime = createAgentRuntime(baseOptions(llm));
+    const result = await runtime.generate({ messages: [{ role: "user", content: "x" }] });
+    expect(result.profile).toBe("reduced");
+    expect(result.text).toBe("served by the small model");
+  });
+});
+
 describe("createAgentRuntime: reduced profile", () => {
   it("stops after one tool round even when the model keeps asking for tools", async () => {
     const runs: unknown[] = [];

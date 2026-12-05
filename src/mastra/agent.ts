@@ -136,10 +136,11 @@ export function createAgentRuntime(opts: AgentRuntimeOptions): AgentRuntime {
     async generate(input) {
       const run = startRun(opts, model, input);
       const out = await run.agent.generate(run.messages, run.options);
-      return buildResult(run, out.text, out.finishReason, out.usage);
+      // Read after the call: a failover during the request changes the endpoint that answered.
+      return buildResult(run, out.text, out.finishReason, out.usage, opts.llm.profile());
     },
     stream(input) {
-      return streamEvents(startRun(opts, model, input));
+      return streamEvents(startRun(opts, model, input), () => opts.llm.profile());
     },
     describe() {
       const profile = opts.llm.profile();
@@ -397,6 +398,7 @@ function buildResult(
   text: string,
   finishReason: unknown,
   usage: { inputTokens?: number; outputTokens?: number } | undefined,
+  profile: "full" | "reduced",
 ): AgentResult {
   return {
     text,
@@ -405,7 +407,7 @@ function buildResult(
       ? { promptTokens: usage.inputTokens ?? 0, completionTokens: usage.outputTokens ?? 0 }
       : undefined,
     toolCalls: [...run.scope.toolCalls],
-    profile: run.profile,
+    profile,
   };
 }
 
@@ -432,7 +434,10 @@ function mapFinishReason(reason: unknown): AgentResult["finishReason"] {
  * @param run The prepared run.
  * @yields Text deltas, tool start and end events, then the finish event.
  */
-async function* streamEvents(run: Run): AsyncGenerator<AgentEvent> {
+async function* streamEvents(
+  run: Run,
+  currentProfile: () => "full" | "reduced",
+): AsyncGenerator<AgentEvent> {
   const out = await run.agent.stream(run.messages, run.options);
   for await (const part of out.fullStream as AsyncIterable<StreamPart>) {
     if (part.type === "error") throw streamFailure(part.payload);
@@ -440,7 +445,10 @@ async function* streamEvents(run: Run): AsyncGenerator<AgentEvent> {
     if (event) yield event;
   }
   const [text, finishReason, usage] = await Promise.all([out.text, out.finishReason, out.usage]);
-  yield { type: "finish", result: buildResult(run, text, finishReason, usage) };
+  yield {
+    type: "finish",
+    result: buildResult(run, text, finishReason, usage, currentProfile()),
+  };
 }
 
 /** The subset of a Mastra stream part this module reads. */

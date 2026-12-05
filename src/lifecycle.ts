@@ -73,6 +73,7 @@ export async function startService(opts: StartOptions): Promise<RunningService> 
   const loaded = loadConfig({ argv: opts.argv, env: opts.env });
   const logger = opts.logger ?? createJsonLogger({ level: loaded.config.telemetry.logLevel });
   const rt = createRuntime(loaded.config, logger, { embedder: opts.embedder });
+  rt.skillDirsOptional = loaded.sources["skills.dirs"] === "default";
   try {
     return await bootAll(rt, opts);
   } catch (error) {

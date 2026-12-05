@@ -1,4 +1,3 @@
-import { execFile } from "node:child_process";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,21 +9,7 @@ import { ConfigSchema } from "../../src/config/schema.js";
 import type { Logger } from "../../src/core/ports.js";
 import { StartupError } from "../../src/core/resilience.js";
 import { StatusRegistry } from "../../src/core/status.js";
-
-/** Postgres image for tests; override with PG_TEST_IMAGE. */
-const PG_IMAGE = process.env.PG_TEST_IMAGE ?? "pgvector/pgvector:pg17";
-
-/**
- * Runs a docker CLI command against the test container.
- *
- * @param args docker subcommand and arguments
- * @returns a promise that resolves when the command exits successfully
- */
-function docker(...args: string[]): Promise<void> {
-  return new Promise((resolve, reject) => {
-    execFile("docker", args, (err) => (err ? reject(err) : resolve()));
-  });
-}
+import { docker, PG_IMAGE } from "../helpers/postgres-container.js";
 
 /** Logger that records messages so tests can count transitions. */
 function recordingLogger(): Logger & { messages: string[] } {

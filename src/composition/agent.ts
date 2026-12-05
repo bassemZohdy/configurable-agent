@@ -11,6 +11,7 @@ import type { McpToolRegistry } from "../adapters/tools/mcp.js";
 import type { AgentTool, StateStore } from "../core/ports.js";
 import type { RunService } from "../core/runs.js";
 import { type AgentRuntime, createAgentRuntime } from "../mastra/agent.js";
+import { buildTraceObservability } from "../mastra/observability.js";
 import { createRunService } from "../mastra/run-workflow.js";
 import { createIdempotentToolWrapper } from "../mastra/runtime.js";
 import type { RagRuntime } from "./rag.js";
@@ -60,6 +61,7 @@ export async function buildAgent(rt: Runtime, deps: AgentDeps): Promise<AgentCom
     logger,
     wrapToolCall: toolWrapper,
   });
+  const observability = buildTraceExport(rt);
   const runs = await createRunService({
     state: deps.state,
     agent,
@@ -67,9 +69,30 @@ export async function buildAgent(rt: Runtime, deps: AgentDeps): Promise<AgentCom
     toolWrapper,
     logger: rt.logger.child({ component: "runs" }),
     maxConcurrentRuns: () => rt.config.limits.maxConcurrentRuns,
+    observability,
   });
   rt.stack.add("runs", () => runs.close());
   return { agent, runs };
+}
+
+/**
+ * Builds the Mastra trace export when `telemetry.otlpEndpoint` is set, and registers its flush
+ * on the teardown stack. It is registered before the runs, so it stops after them.
+ *
+ * @param rt runtime
+ * @returns the observability object, or undefined when trace export is off
+ */
+function buildTraceExport(rt: Runtime): unknown {
+  const endpoint = rt.config.telemetry.otlpEndpoint;
+  if (endpoint === undefined) {
+    return undefined;
+  }
+  const observability = buildTraceObservability({
+    endpoint,
+    serviceName: rt.config.telemetry.serviceName,
+  });
+  rt.stack.add("traces", () => observability.shutdown());
+  return observability;
 }
 
 /**

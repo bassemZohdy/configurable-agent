@@ -40,6 +40,12 @@ describe("loadConfig defaults", () => {
     expect(config.auth).toEqual({ disabled: false, token: "s3cret" });
   });
 
+  it("binds DATA_DIR to state.dataDir", () => {
+    const { config, sources } = load([], { DATA_DIR: "/srv/agent-data" });
+    expect(config.state.dataDir).toBe("/srv/agent-data");
+    expect(sources["state.dataDir"]).toBe("env");
+  });
+
   it("treats empty-string env values as unset", () => {
     const { config } = load([], { PORT: "" });
     expect(config.server.port).toBe(8080);

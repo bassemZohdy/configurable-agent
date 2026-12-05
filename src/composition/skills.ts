@@ -3,6 +3,7 @@
  * the MCP tool servers.
  */
 import { execFile } from "node:child_process";
+import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { RegistryDir } from "../adapters/skills/discover.js";
@@ -39,10 +40,47 @@ export async function buildSkills(rt: Runtime): Promise<SkillsComponents> {
   const cfg = rt.config;
   const logger = rt.logger.child({ component: "skills" });
   const registryDirs = await syncFor(rt, cfg);
-  const options = { dirs: [...cfg.skills.dirs], registryDirs, logger };
+  const dirs = rt.skillDirsOptional
+    ? await presentDirs(cfg.skills.dirs, logger)
+    : [...cfg.skills.dirs];
+  const options = { dirs, registryDirs, logger };
   const manager = await createSkillsManager(options);
   publishSkills(rt, manager);
   return { manager, options };
+}
+
+/**
+ * Keeps the default skills folders that exist. Used only when `skills.dirs` is the built-in
+ * default: an absent default folder means no local skills, not a failed start.
+ *
+ * @param dirs the default folders
+ * @param logger receives a line for each folder that is skipped
+ * @returns the folders that exist
+ */
+async function presentDirs(dirs: readonly string[], logger: Logger): Promise<string[]> {
+  const present: string[] = [];
+  for (const dir of dirs) {
+    if (await isDirectory(dir)) {
+      present.push(dir);
+    } else {
+      logger.info("default skills folder is absent; skipped", { dir });
+    }
+  }
+  return present;
+}
+
+/**
+ * Tells whether a path is an existing directory.
+ *
+ * @param path the path to check
+ * @returns true for a directory, false for anything else including a missing path
+ */
+async function isDirectory(path: string): Promise<boolean> {
+  try {
+    return (await stat(path)).isDirectory();
+  } catch {
+    return false;
+  }
 }
 
 /**
