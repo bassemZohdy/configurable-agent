@@ -63,6 +63,7 @@ The original brief is not in the repo (only quotes in the ADRs), so the line-by-
 | Failover, probe, return to primary; both down gives 503 with `Retry-After` | `test/failure/llm-endpoint.test.ts` |
 | Postgres down: `/ready` 503, no SQLite file, recovery | `postgres.test.ts`, `postgres-outage.test.ts` |
 | Corrupt `SKILL.md` skipped; scripts only for allowlisted skills | `test/failure/skills.test.ts` |
+| MCP endpoint serves the run tools and completes a run in the real service | `test/failure/mcp-endpoint.test.ts` (unit coverage in `test/unit/api/mcp-endpoint.test.ts`) |
 | Kill mid-run: same run completes, side effect once | `test/recovery/crash.test.ts`: SIGKILL case; waiting-for-input run survives restart |
 | `SIGTERM` drains or checkpoints, exits 0 | `crash.test.ts`: in-flight chat and long-run cases |
 | No secret in logs, errors or `/capabilities` | `config.test.ts`: literal secret, token and API key never printed; `postgres-outage.test.ts`: no password |
@@ -102,7 +103,6 @@ The original brief is not in the repo (only quotes in the ADRs), so the line-by-
 - `active()` and `limits.maxConcurrentRuns` are per process, not per cluster.
 - A crash between a tool's side effect and the write of its result can repeat that one call (ADR 0004). MCP servers receive the idempotency key in `_meta` and can deduplicate.
 - An explicit pause takes effect at the start of the next agent step, so a run with a single model call may finish before pausing.
-- The MCP endpoint test lists tools and checks auth but does not execute a run through MCP.
 - The redirect-loop check in the URL source compares raw strings; the hop limit still bounds it.
 - There is no offline fallback for the LLM by design (ADR 0008). Whether to offer an optional, operator-run local secondary is a documentation question, not a code one.
 
