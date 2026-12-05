@@ -13,3 +13,6 @@ data/
 .DS_Store
 
 docker/secrets/
+
+# Compose secret files (see docker/compose.yaml)
+docker/secrets/
