@@ -1,0 +1,66 @@
+# compose flavor: the slim image with Postgres (pgvector) for state and vectors.
+#   export AUTH_TOKEN=... LLM_API_BASE_URL=... LLM_MODEL=... LLM_API_KEY=...
+#   docker compose -f docker/compose.yaml up --build
+name: configurable-agent
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: agent
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+      POSTGRES_DB: agent
+    secrets: [postgres_password]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U agent -d agent"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  agent:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      target: slim
+    image: configurable-agent:slim
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PORT: "8080"
+      # Secrets come from the environment or from mounted files (<NAME>_FILE).
+      AUTH_TOKEN: ${AUTH_TOKEN:?set AUTH_TOKEN}
+      DATABASE_URL_FILE: /run/secrets/database_url
+      LLM_MODE: ${LLM_MODE:-api}
+      LLM_API_BASE_URL: ${LLM_API_BASE_URL:?set LLM_API_BASE_URL}
+      LLM_MODEL: ${LLM_MODEL:?set LLM_MODEL}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      CONFIG_FILE: /config/agent.yaml
+    secrets: [database_url]
+    volumes:
+      - ../config/examples/compose.yaml:/config/agent.yaml:ro
+      - agentdata:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "8080:8080"
+    stop_grace_period: 30s
+
+secrets:
+  # Create these two files next to this compose file before starting (they are git-ignored):
+  #   printf '%s' "$(openssl rand -hex 24)" > docker/secrets/postgres_password
+  #   printf 'postgres://agent:%s@postgres:5432/agent' "$(cat docker/secrets/postgres_password)" > docker/secrets/database_url
+  postgres_password:
+    file: ./secrets/postgres_password
+  database_url:
+    file: ./secrets/database_url
+
+volumes:
+  pgdata:
+  agentdata:

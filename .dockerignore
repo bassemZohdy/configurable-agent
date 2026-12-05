@@ -1,0 +1,14 @@
+node_modules
+dist
+coverage
+.git
+.github
+.remember
+.claude
+.env
+.env.*
+data
+test
+docs
+*.db
+*.db-*
