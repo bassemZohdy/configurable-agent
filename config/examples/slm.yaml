@@ -1,0 +1,24 @@
+# slm flavor: bundled local model (Qwen3-4B-Instruct Q4_K_M) served by llama-server on localhost.
+# Needs at least 4 vCPU and 6 GB RAM (8 GB recommended). Works with no API at all.
+schemaVersion: 1
+
+agent:
+  name: local-agent
+
+auth:
+  token: { env: AUTH_TOKEN }
+
+llm:
+  # auto: use the API when one is configured, otherwise the local model.
+  # With an API configured, the local model is the last failover step.
+  mode: auto
+  slm:
+    modelPath: /models/model.gguf   # mount another GGUF file here to replace the bundled model
+    contextSize: 4096               # 8192 needs about 0.6 GB more RAM
+    threads: 4
+
+# With the local model the agent runs a reduced profile: at most one tool call per request,
+# no multi-step tool plans. /capabilities reports profile "reduced".
+
+skills:
+  dirs: [/skills]

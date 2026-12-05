@@ -1,0 +1,17 @@
+# compose flavor: slim image plus Postgres with pgvector (see docker/compose.yaml).
+# DATABASE_URL arrives through the environment (DATABASE_URL_FILE), so state and vectors
+# both use Postgres; nothing about them needs to be written here.
+schemaVersion: 1
+
+agent:
+  name: compose-agent
+
+# auth.token, llm.primary and state.databaseUrl come from environment variables in docker/compose.yaml.
+
+rag:
+  sources: []
+  ingest: { intervalMs: 300000, maxAttempts: 3, retryBaseDelayMs: 1000 }
+
+limits:
+  maxConcurrentRuns: 8
+  shutdownGraceMs: 20000

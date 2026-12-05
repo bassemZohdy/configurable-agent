@@ -11,3 +11,5 @@ data/
 .remember/
 .claude/settings.local.json
 .DS_Store
+
+docker/secrets/

@@ -1,0 +1,52 @@
+# slim flavor: no bundled chat model. An OpenAI-compatible API is required.
+# Mount as /config/agent.yaml and set CONFIG_FILE=/config/agent.yaml.
+# Everything here can also be set with environment variables (see .env.example);
+# environment variables win over this file, and flags win over both.
+schemaVersion: 1
+
+agent:
+  name: support-agent
+  instructions: You answer questions about our product using the knowledge base. Be brief.
+
+auth:
+  # Secrets are never written in this file. Point at an environment variable or a mounted file.
+  token: { env: AUTH_TOKEN }
+
+llm:
+  mode: api
+  primary:
+    baseUrl: https://api.example.com/v1
+    model: example-large
+    apiKey: { env: LLM_API_KEY }
+  # Optional second endpoint used when the primary fails.
+  secondary:
+    baseUrl: https://backup.example.com/v1
+    model: example-small
+    apiKey: { file: /run/secrets/llm_secondary_key }
+
+# embeddings: omitted, so the embedded local embedder (BGE-small, 384 dims) is used.
+# state:      omitted, so a libSQL file under /data is used.
+# vectors:    omitted, so a second libSQL file under /data is used.
+
+rag:
+  sources:
+    - { id: handbook, type: folder, path: /knowledge/handbook }
+    # Object storage: mount the bucket onto a folder (CSI driver, mountpoint or sync sidecar).
+    - { id: bucket-docs, type: folder, path: /mnt/docs-bucket, glob: "**/*.md" }
+    - { id: faq, type: url, url: https://www.example.com/faq }
+  chunking: { size: 1000, overlap: 150 }
+
+skills:
+  dirs: [/skills]
+  scripts:
+    allow: []            # script execution is off unless a skill is listed here
+
+tools:
+  mcp:
+    - id: tickets
+      url: https://mcp.example.com/mcp
+      timeoutMs: 15000
+      breaker: { failureThreshold: 3, openMs: 30000 }
+
+telemetry:
+  logLevel: info          # JSON logs to stdout; set OTEL_EXPORTER_OTLP_ENDPOINT to add OTLP export
