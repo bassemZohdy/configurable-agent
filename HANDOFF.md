@@ -103,7 +103,6 @@ The original brief is not in the repo (only quotes in the ADRs), so the line-by-
 - `active()` and `limits.maxConcurrentRuns` are per process, not per cluster.
 - A crash between a tool's side effect and the write of its result can repeat that one call (ADR 0004). MCP servers receive the idempotency key in `_meta` and can deduplicate.
 - An explicit pause takes effect at the start of the next agent step, so a run with a single model call may finish before pausing.
-- The redirect-loop check in the URL source compares raw strings; the hop limit still bounds it.
 - There is no offline fallback for the LLM by design (ADR 0008). Whether to offer an optional, operator-run local secondary is a documentation question, not a code one.
 
 ## Decisions already made with the owner

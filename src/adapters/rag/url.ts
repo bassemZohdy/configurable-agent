@@ -173,7 +173,7 @@ export class UrlSource implements RagSource {
    */
   private async followRedirects(signal: AbortSignal): Promise<Response> {
     const configuredHost = new URL(this.url).hostname;
-    const visited = new Set<string>([this.url]);
+    const visited = new Set<string>([visitKey(this.url)]);
     let current = this.url;
     for (let hop = 0; ; hop++) {
       const response = await this.fetchFn(current, { signal, redirect: "manual" });
@@ -185,12 +185,25 @@ export class UrlSource implements RagSource {
         throw new Error(`too many redirects (limit ${this.maxRedirects})`);
       }
       current = nextHop(response, current, configuredHost);
-      if (visited.has(current)) {
+      const key = visitKey(current);
+      if (visited.has(key)) {
         throw new Error("redirect loop detected");
       }
-      visited.add(current);
+      visited.add(key);
     }
   }
+}
+
+/**
+ * Key under which a URL is remembered for loop detection: the normalised form without the
+ * fragment, which is never sent to the server, so `https://h` and `https://h/#x` are one page.
+ * @param url Absolute URL.
+ * @returns The comparison key.
+ */
+function visitKey(url: string): string {
+  const parsed = new URL(url);
+  parsed.hash = "";
+  return parsed.href;
 }
 
 /**
