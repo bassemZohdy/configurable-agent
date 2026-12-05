@@ -45,7 +45,7 @@ commands:
   config                         print the resolved configuration, secrets redacted
   warm-embedder --cache-dir DIR  load the local embedding model into DIR (build time)
 
-configuration: --config FILE, --port, --llm-mode, --log-level, or environment variables.
+configuration: --config FILE, --port, --log-level, or environment variables.
 `;
 
 /** A problem with the command line itself, reported with the usage text. */

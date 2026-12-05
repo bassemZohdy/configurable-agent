@@ -38,7 +38,7 @@ function ragConfig(docsDir: string) {
   );
   return loadConfig({
     argv: [],
-    env: h.env({ LLM_MODE: "auto", LLM_API_BASE_URL: undefined, LLM_MODEL: undefined }),
+    env: h.env({ LLM_API_BASE_URL: undefined, LLM_MODEL: undefined }),
   }).config;
 }
 
@@ -46,7 +46,7 @@ describe("admin commands", () => {
   it("migrate creates the state store and reports the schema version", async () => {
     const config = loadConfig({
       argv: [],
-      env: h.env({ LLM_MODE: "auto", LLM_API_BASE_URL: undefined, LLM_MODEL: undefined }),
+      env: h.env({ LLM_API_BASE_URL: undefined, LLM_MODEL: undefined }),
     }).config;
     const result = await runMigrate(adminContext(config, h.logger));
     expect(result).toEqual({ migrated: true, schemaVersion: expect.any(Number) });

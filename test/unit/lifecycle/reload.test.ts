@@ -50,7 +50,6 @@ function fileConfig(
     "  name: test-agent",
     `  instructions: ${opts.instructions ?? "Be brief."}`,
     "llm:",
-    "  mode: api",
     "  primary:",
     `    baseUrl: ${h.llm.url}`,
     `    model: ${opts.model ?? "fake-chat"}`,

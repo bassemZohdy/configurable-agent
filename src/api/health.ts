@@ -14,9 +14,6 @@ export interface HealthDeps {
 /** Capabilities that must be usable for the service to be ready. */
 const REQUIRED_CAPABILITIES = ["state", "llm"] as const;
 
-/** Note attached to the capabilities document when the profile is reduced. */
-const REDUCED_PROFILE_NOTE = "small local model: multi-step tool plans are disabled";
-
 /** Inputs for {@link buildCapabilitiesDocument}. */
 export interface CapabilitiesInput {
   /** Source of capability statuses. */
@@ -26,12 +23,8 @@ export interface CapabilitiesInput {
     loaded: Array<{ name: string; description: string; source: string }>;
     skipped: Array<{ dir: string; source: string; reasons: string[] }>;
   };
-  /** Feature profile in effect. */
-  profile: "full" | "reduced";
   /** Whether a restart is needed to apply pending configuration. */
   restartRequired: boolean;
-  /** Build flavour, such as `api` or `local`. */
-  flavor: string;
   /** Service version. */
   version: string;
   /** Extra top-level fields; keys that the document already sets are ignored. */
@@ -103,12 +96,6 @@ function unavailableReasons(name: string, status: CapabilityStatus): string[] {
 export interface CapabilitiesDocument {
   /** Service version. */
   version: string;
-  /** Build flavour. */
-  flavor: string;
-  /** Feature profile in effect. */
-  profile: "full" | "reduced";
-  /** Present only for the reduced profile. */
-  profileNote?: string;
   /** Whether a restart is needed to apply pending configuration. */
   restartRequired: boolean;
   /** Capability statuses keyed by name, sorted by name. */
@@ -121,15 +108,12 @@ export interface CapabilitiesDocument {
 
 /**
  * Builds the body of `GET /capabilities` with a stable key order.
- * @param input Statuses, skills, profile and version information.
+ * @param input Statuses, skills, restart flag and version information.
  * @returns A plain object ready to serialise.
  */
 export function buildCapabilitiesDocument(input: CapabilitiesInput): CapabilitiesDocument {
   const reserved = {
     version: input.version,
-    flavor: input.flavor,
-    profile: input.profile,
-    ...(input.profile === "reduced" ? { profileNote: REDUCED_PROFILE_NOTE } : {}),
     restartRequired: input.restartRequired,
     capabilities: capabilityEntries(input.status),
     skills: {

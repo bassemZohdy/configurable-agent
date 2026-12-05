@@ -20,9 +20,6 @@ import type {
 } from "../core/ports.js";
 import { createModelBridge, type LanguageModelV2 } from "./model-bridge.js";
 
-/** Model-call cap used by the reduced (small local model) profile: one tool round plus the answer. */
-const REDUCED_MAX_STEPS = 2;
-
 /** Identifiers of the run a tool call belongs to, supplied by the caller. */
 export interface RunContext {
   /** Identifier of the run. */
@@ -37,13 +34,13 @@ export interface AgentRuntimeOptions {
   name: string;
   /** Returns the configured instructions. Read on every request. */
   instructions: () => string;
-  /** LLM provider that also reports its prompt profile. */
-  llm: LlmProvider & { profile(): "full" | "reduced" };
+  /** LLM provider that serves the model calls. */
+  llm: LlmProvider;
   /** Returns the tools currently available. Read on every request. */
   tools: () => AgentTool[];
   /** Returns absolute directories of pre-validated skills. Read on every request. */
   skillDirs: () => string[];
-  /** Model-call cap for the full profile. */
+  /** Model-call cap per request. */
   maxSteps: number;
   /** Logger for dropped and failed tool calls. */
   logger: Logger;
@@ -92,8 +89,6 @@ export interface AgentResult {
   usage?: Usage;
   /** Every tool call made, in order. */
   toolCalls: ToolCallRecord[];
-  /** Profile the request ran with. */
-  profile: "full" | "reduced";
 }
 
 /** One event of a streamed request. */
@@ -119,10 +114,10 @@ export interface AgentRuntime {
    */
   stream(input: AgentInput): AsyncIterable<AgentEvent>;
   /**
-   * Describes the current capabilities. Reads the profile and getters now.
-   * @returns Profile, effective step cap, tool names and skill count.
+   * Describes the current capabilities. Reads the getters now.
+   * @returns Step cap, tool names and skill count.
    */
-  describe(): { profile: "full" | "reduced"; maxSteps: number; tools: string[]; skills: number };
+  describe(): { maxSteps: number; tools: string[]; skills: number };
 }
 
 /**
@@ -137,16 +132,14 @@ export function createAgentRuntime(opts: AgentRuntimeOptions): AgentRuntime {
       const run = startRun(opts, model, input);
       const out = await run.agent.generate(run.messages, run.options);
       // Read after the call: a failover during the request changes the endpoint that answered.
-      return buildResult(run, out.text, out.finishReason, out.usage, opts.llm.profile());
+      return buildResult(run, out.text, out.finishReason, out.usage);
     },
     stream(input) {
-      return streamEvents(startRun(opts, model, input), () => opts.llm.profile());
+      return streamEvents(startRun(opts, model, input));
     },
     describe() {
-      const profile = opts.llm.profile();
       return {
-        profile,
-        maxSteps: stepCap(opts, profile),
+        maxSteps: opts.maxSteps,
         tools: opts.tools().map((t) => t.name),
         skills: opts.skillDirs().length,
       };
@@ -160,17 +153,6 @@ interface Run {
   messages: MessageListInput;
   options: { maxSteps: number; abortSignal?: AbortSignal };
   scope: RequestScope;
-  profile: "full" | "reduced";
-}
-
-/**
- * Returns the model-call cap for a profile.
- * @param opts Runtime options with the full-profile cap.
- * @param profile Active profile.
- * @returns The cap for this request.
- */
-function stepCap(opts: AgentRuntimeOptions, profile: "full" | "reduced"): number {
-  return profile === "reduced" ? REDUCED_MAX_STEPS : opts.maxSteps;
 }
 
 /**
@@ -183,8 +165,7 @@ function stepCap(opts: AgentRuntimeOptions, profile: "full" | "reduced"): number
  */
 function startRun(opts: AgentRuntimeOptions, model: LanguageModelV2, input: AgentInput): Run {
   if (input.messages.length === 0) throw new RangeError("at least one message is required");
-  const profile = opts.llm.profile();
-  const scope = new RequestScope(opts, profile, input);
+  const scope = new RequestScope(opts, input);
   const tools = [...opts.tools(), ...(input.extraTools ?? [])];
   const skills = opts.skillDirs();
   const agent = new Agent({
@@ -199,9 +180,8 @@ function startRun(opts: AgentRuntimeOptions, model: LanguageModelV2, input: Agen
     agent,
     // The shapes built by toModelMessage are the AI SDK message shapes Mastra accepts.
     messages: input.messages.map(toModelMessage) as MessageListInput,
-    options: { maxSteps: stepCap(opts, profile), abortSignal: input.signal },
+    options: { maxSteps: opts.maxSteps, abortSignal: input.signal },
     scope,
-    profile,
   };
 }
 
@@ -241,20 +221,17 @@ function jsonSchemaInput(schema: Record<string, unknown>): StandardSchemaWithJSO
   } as unknown as StandardSchemaWithJSON;
 }
 
-/** Executes tools for one request, applying the reduced-profile limit and error handling. */
+/** Executes tools for one request, with error handling. */
 class RequestScope {
   /** Every tool call made in this request, in order. */
   readonly toolCalls: ToolCallRecord[] = [];
-  private executed = 0;
 
   /**
    * @param opts Runtime options holding the wrapper and logger.
-   * @param profile Profile of this request.
    * @param input Request input holding the run context.
    */
   constructor(
     private readonly opts: AgentRuntimeOptions,
-    private readonly profile: "full" | "reduced",
     private readonly input: AgentInput,
   ) {}
 
@@ -284,13 +261,6 @@ class RequestScope {
   private async invoke(tool: AgentTool, args: unknown, signal?: AbortSignal): Promise<unknown> {
     const record: ToolCallRecord = { name: tool.name, args };
     this.toolCalls.push(record);
-    if (this.profile === "reduced" && this.executed > 0) {
-      const message = `${tool.name} not run: the reduced profile allows one tool call per request`;
-      record.error = message;
-      this.opts.logger.warn("dropped tool call", { tool: tool.name, reason: "reduced profile" });
-      return { error: message };
-    }
-    this.executed++;
     try {
       const result = await this.runWrapped(tool, args, signal);
       record.result = result;
@@ -398,7 +368,6 @@ function buildResult(
   text: string,
   finishReason: unknown,
   usage: { inputTokens?: number; outputTokens?: number } | undefined,
-  profile: "full" | "reduced",
 ): AgentResult {
   return {
     text,
@@ -407,7 +376,6 @@ function buildResult(
       ? { promptTokens: usage.inputTokens ?? 0, completionTokens: usage.outputTokens ?? 0 }
       : undefined,
     toolCalls: [...run.scope.toolCalls],
-    profile,
   };
 }
 
@@ -434,10 +402,7 @@ function mapFinishReason(reason: unknown): AgentResult["finishReason"] {
  * @param run The prepared run.
  * @yields Text deltas, tool start and end events, then the finish event.
  */
-async function* streamEvents(
-  run: Run,
-  currentProfile: () => "full" | "reduced",
-): AsyncGenerator<AgentEvent> {
+async function* streamEvents(run: Run): AsyncGenerator<AgentEvent> {
   const out = await run.agent.stream(run.messages, run.options);
   for await (const part of out.fullStream as AsyncIterable<StreamPart>) {
     if (part.type === "error") throw streamFailure(part.payload);
@@ -447,7 +412,7 @@ async function* streamEvents(
   const [text, finishReason, usage] = await Promise.all([out.text, out.finishReason, out.usage]);
   yield {
     type: "finish",
-    result: buildResult(run, text, finishReason, usage, currentProfile()),
+    result: buildResult(run, text, finishReason, usage),
   };
 }
 

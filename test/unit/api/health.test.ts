@@ -35,9 +35,7 @@ beforeEach(async () => {
       buildCapabilitiesDocument({
         status,
         skills: { loaded: [], skipped: [] },
-        profile: "full",
         restartRequired: false,
-        flavor: "test",
         version: "0.0.0",
       }),
   });
@@ -144,31 +142,12 @@ describe("GET /capabilities", () => {
 });
 
 describe("buildCapabilitiesDocument", () => {
-  it("omits profileNote for the full profile and adds it for the reduced one", () => {
-    const input = {
-      status,
-      skills: { loaded: [], skipped: [] },
-      restartRequired: false,
-      flavor: "local",
-      version: "1.2.3",
-    };
-    const full = buildCapabilitiesDocument({ ...input, profile: "full" });
-    const reduced = buildCapabilitiesDocument({ ...input, profile: "reduced" });
-    expect(full).not.toHaveProperty("profileNote");
-    expect(reduced).toMatchObject({
-      profile: "reduced",
-      profileNote: "small local model: multi-step tool plans are disabled",
-    });
-  });
-
   it("sorts capability names and omits details when absent", () => {
     status.set("tools", { ...ok("local"), details: { count: 2 } });
     const doc = buildCapabilitiesDocument({
       status,
       skills: { loaded: [], skipped: [] },
-      profile: "full",
       restartRequired: true,
-      flavor: "local",
       version: "1.2.3",
     });
     expect(Object.keys(doc.capabilities)).toEqual(["llm", "state", "tools"]);
@@ -186,20 +165,10 @@ describe("buildCapabilitiesDocument", () => {
     const doc = buildCapabilitiesDocument({
       status,
       skills: { loaded: [], skipped: [] },
-      profile: "reduced",
       restartRequired: false,
-      flavor: "f",
       version: "v",
     });
-    expect(Object.keys(doc)).toEqual([
-      "version",
-      "flavor",
-      "profile",
-      "profileNote",
-      "restartRequired",
-      "capabilities",
-      "skills",
-    ]);
+    expect(Object.keys(doc)).toEqual(["version", "restartRequired", "capabilities", "skills"]);
   });
 
   it("projects skills to the documented fields and merges extra fields without overriding", () => {
@@ -209,9 +178,7 @@ describe("buildCapabilitiesDocument", () => {
         loaded: [{ name: "a", description: "d", source: "s", dir: "/secret/path" } as never],
         skipped: [{ dir: "/x", source: "s", reasons: ["bad"] }],
       },
-      profile: "full",
       restartRequired: false,
-      flavor: "f",
       version: "v",
       extra: { mode: "x", version: "overridden" },
     });

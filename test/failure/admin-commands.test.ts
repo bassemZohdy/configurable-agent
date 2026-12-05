@@ -123,6 +123,8 @@ describe("admin commands", () => {
         AUTH_DISABLED: "true",
         DATA_DIR: newer,
         PORT: String(await freePort()),
+        LLM_API_BASE_URL: "https://llm.test/v1",
+        LLM_MODEL: "m",
       });
       expect(serve.code).toBe(1);
       expect(serve.stderr).toContain("newer");

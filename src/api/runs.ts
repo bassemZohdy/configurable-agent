@@ -176,6 +176,5 @@ function toBody(view: RunView): Record<string, unknown> {
     waiting_reason: view.waitingReason,
     created_at: view.createdAt,
     updated_at: view.updatedAt,
-    profile: view.profile,
   };
 }

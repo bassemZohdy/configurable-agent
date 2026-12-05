@@ -31,8 +31,6 @@ export interface RunView {
   createdAt?: string;
   /** ISO-8601 time of the last change. */
   updatedAt?: string;
-  /** Prompt profile the run executes with. */
-  profile?: "full" | "reduced";
 }
 
 /** Input to {@link RunService.start}. */

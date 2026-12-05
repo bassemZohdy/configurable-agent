@@ -78,10 +78,10 @@ describe("invalid configuration exits 2", () => {
     expect(res.stderr).toMatch(/schemaVersion.*supports schemaVersion 1/);
   });
 
-  it("rejects LLM_MODE=api without an endpoint", async () => {
-    const res = await serve({ AUTH_DISABLED: "true", LLM_MODE: "api" });
+  it("rejects a service start without an LLM endpoint, naming the settings to set", async () => {
+    const res = await serve({ AUTH_DISABLED: "true" });
     expect(res.code).toBe(2);
-    expect(res.stderr).toMatch(/llm\.mode is 'api' but llm\.primary is not configured/);
+    expect(res.stderr).toMatch(/llm\.primary is not configured.*LLM_API_BASE_URL/);
   });
 
   it("rejects AUTH_TOKEN together with AUTH_DISABLED=true", async () => {
@@ -125,7 +125,6 @@ describe("configured but unreachable at startup exits 1", () => {
     const port = await closedPort();
     const res = await serve({
       AUTH_DISABLED: "true",
-      LLM_MODE: "api",
       LLM_API_BASE_URL: `http://127.0.0.1:${port}/v1`,
       LLM_MODEL: "m",
       DATA_DIR: tempDir("data-"),
@@ -138,7 +137,6 @@ describe("configured but unreachable at startup exits 1", () => {
     const port = await closedPort();
     const res = await serve({
       AUTH_DISABLED: "true",
-      LLM_MODE: "api",
       LLM_API_BASE_URL: fake.url,
       LLM_MODEL: "m",
       DATABASE_URL: `postgres://svc:dbpass-sentinel@127.0.0.1:${port}/agent`,
@@ -154,7 +152,6 @@ describe("configured but unreachable at startup exits 1", () => {
     );
     const res = await serve({
       CONFIG_FILE: path,
-      LLM_MODE: "api",
       LLM_API_BASE_URL: fake.url,
       LLM_MODEL: "m",
       DATA_DIR: tempDir("data-"),
@@ -169,7 +166,6 @@ describe("configured but unreachable at startup exits 1", () => {
     );
     const res = await serve({
       CONFIG_FILE: path,
-      LLM_MODE: "api",
       LLM_API_BASE_URL: fake.url,
       LLM_MODEL: "m",
       DATA_DIR: tempDir("data-"),
@@ -182,7 +178,6 @@ describe("configured but unreachable at startup exits 1", () => {
     const port = await closedPort();
     const res = await serve({
       AUTH_DISABLED: "true",
-      LLM_MODE: "api",
       LLM_API_BASE_URL: fake.url,
       LLM_MODEL: "m",
       OTEL_EXPORTER_OTLP_ENDPOINT: `http://127.0.0.1:${port}`,
@@ -197,7 +192,6 @@ describe("absent settings use the embedded defaults", () => {
   it("starts with auth and a fake LLM, reports defaults, and prints the config once", async () => {
     svc = await startService({
       AUTH_TOKEN: TOKEN,
-      LLM_MODE: "api",
       LLM_API_BASE_URL: fake.url,
       LLM_MODEL: "fake-chat",
       LLM_API_KEY: ENV_KEY,
@@ -237,7 +231,6 @@ describe("absent settings use the embedded defaults", () => {
   it("never prints the token or the API key from the environment", async () => {
     svc = await startService({
       AUTH_TOKEN: TOKEN,
-      LLM_MODE: "api",
       LLM_API_BASE_URL: fake.url,
       LLM_MODEL: "fake-chat",
       LLM_API_KEY: ENV_KEY,

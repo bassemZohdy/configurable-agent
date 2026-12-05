@@ -67,7 +67,6 @@ const ChatMessageSchema = z.object({
 const MessagesSchema = z.array(ChatMessageSchema).min(1);
 const OutputSchema = z.object({
   text: z.string(),
-  profile: z.enum(["full", "reduced"]),
   finishReason: z.string(),
 });
 const SuspendSchema = z.object({
@@ -78,7 +77,7 @@ const SuspendSchema = z.object({
 const ResumeSchema = z.object({ messages: MessagesSchema });
 
 /** Output of a run that was cancelled before it answered. */
-const CANCELLED_OUTPUT = { text: "", profile: "full", finishReason: "cancelled" } as const;
+const CANCELLED_OUTPUT = { text: "", finishReason: "cancelled" } as const;
 
 /** Test seam: hooks the run service calls at fixed points. Production passes none. */
 export interface RunHooks {
@@ -310,7 +309,7 @@ function outputOf(result: AgentResult): z.infer<typeof OutputSchema> {
   if (result.finishReason === "error") {
     throw new Error("the model call ended with an error");
   }
-  return { text: result.text, profile: result.profile, finishReason: result.finishReason };
+  return { text: result.text, finishReason: result.finishReason };
 }
 
 /**
@@ -381,9 +380,8 @@ export function viewOf(runId: string, stored: StoredRun | undefined): RunView {
     case "suspended":
       return { ...base, status: "waiting_for_input", ...suspensionOf(stored) };
     case "success": {
-      const result = stored.result as { text?: unknown; profile?: unknown } | undefined;
-      const profile = result?.profile === "reduced" ? "reduced" : "full";
-      return { ...base, status: "completed", output: String(result?.text ?? ""), profile };
+      const result = stored.result as { text?: unknown } | undefined;
+      return { ...base, status: "completed", output: String(result?.text ?? "") };
     }
     case "canceled":
       return { ...base, status: "cancelled" };

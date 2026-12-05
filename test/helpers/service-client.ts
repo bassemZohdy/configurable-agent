@@ -25,7 +25,6 @@ export function configYaml(llmBaseUrl: string, ...sections: string[]): string {
   return [
     "schemaVersion: 1",
     "llm:",
-    "  mode: api",
     "  primary:",
     `    baseUrl: ${llmBaseUrl}`,
     "    model: fake-chat",

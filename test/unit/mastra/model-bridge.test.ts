@@ -57,9 +57,9 @@ describe("createModelBridge: specification", () => {
 
   it("uses providerName when given", () => {
     const bridge = createModelBridge(new ScriptedLlm([{ text: "x" }]), {
-      providerName: "local-slm",
+      providerName: "custom-openai",
     });
-    expect(bridge.provider).toBe("local-slm");
+    expect(bridge.provider).toBe("custom-openai");
   });
 
   it("reads modelId from the provider on every access, so failover is visible", () => {

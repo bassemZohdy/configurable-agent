@@ -1,4 +1,4 @@
-# compose flavor: the slim image with Postgres (pgvector) for state and vectors.
+# Compose stack: the service image with Postgres (pgvector) for state and vectors.
 #   export AUTH_TOKEN=... LLM_API_BASE_URL=... LLM_MODEL=... LLM_API_KEY=...
 #   docker compose -f docker/compose.yaml up --build
 name: configurable-agent
@@ -23,8 +23,7 @@ services:
     build:
       context: ..
       dockerfile: docker/Dockerfile
-      target: slim
-    image: configurable-agent:slim
+    image: configurable-agent:local
     depends_on:
       postgres:
         condition: service_healthy
@@ -33,7 +32,6 @@ services:
       # Secrets come from the environment or from mounted files (<NAME>_FILE).
       AUTH_TOKEN: ${AUTH_TOKEN:?set AUTH_TOKEN}
       DATABASE_URL_FILE: /run/secrets/database_url
-      LLM_MODE: ${LLM_MODE:-api}
       LLM_API_BASE_URL: ${LLM_API_BASE_URL:?set LLM_API_BASE_URL}
       LLM_MODEL: ${LLM_MODEL:?set LLM_MODEL}
       LLM_API_KEY: ${LLM_API_KEY:-}

@@ -119,11 +119,10 @@ function recordingLogger(): {
 
 const REQUEST: ChatRequest = { messages: [{ role: "user", content: "hi" }] };
 
-/** Test fixture: three stub endpoints wired into a ResilientLlm with fake time. */
+/** Test fixture: two stub endpoints wired into a ResilientLlm with fake time. */
 interface Fixture {
   primary: StubProvider;
   secondary: StubProvider;
-  slm: StubProvider;
   llm: ResilientLlm;
   status: StatusRegistry;
   records: Array<{ level: LogLevel; msg: string; fields?: LogFields }>;
@@ -133,17 +132,16 @@ interface Fixture {
 /**
  * Creates the fixture.
  * @param overrides Options that replace the defaults.
- * @param endpointRoles Roles to use; defaults to primary, secondary, slm.
+ * @param endpointRoles Roles to use; defaults to primary and secondary.
  * @returns The wired fixture.
  */
 function fixture(
   overrides: Partial<ResilientLlmOptions> = {},
-  endpointRoles: EndpointRole[] = ["primary", "secondary", "slm"],
+  endpointRoles: EndpointRole[] = ["primary", "secondary"],
 ): Fixture {
   const providers = {
     primary: new StubProvider("primary"),
     secondary: new StubProvider("secondary"),
-    slm: new StubProvider("slm"),
   };
   const endpoints: LlmEndpoint[] = endpointRoles.map((role) => ({
     role,
@@ -183,10 +181,9 @@ describe("ResilientLlm", () => {
       active: "primary",
       state: "ok",
       reasons: [],
-      details: { activeEndpoint: "primary", profile: "full" },
+      details: { activeEndpoint: "primary" },
     });
     expect(f.llm.activeRole()).toBe("primary");
-    expect(f.llm.profile()).toBe("full");
     expect(f.llm.model).toBe("primary-model");
   });
 
@@ -222,33 +219,7 @@ describe("ResilientLlm", () => {
     expect(f.secondary.calls).toBe(1);
   });
 
-  it("fails over primary to secondary to slm with degraded status, reasons and reduced profile", async () => {
-    const f = fixture();
-    f.llm.start();
-    f.primary.chatQueue.push(retryable(f.primary), retryable(f.primary));
-    f.secondary.chatQueue.push(retryable(f.secondary), retryable(f.secondary));
-
-    const res = await f.llm.chat(REQUEST);
-
-    expect(res.content).toBe("slm");
-    expect(f.status.get("llm")).toEqual({
-      desired: "primary",
-      active: "slm",
-      state: "degraded",
-      reasons: ["primary unavailable: primary: HTTP 503; using slm"],
-      details: { activeEndpoint: "slm", profile: "reduced" },
-    });
-    expect(f.llm.activeRole()).toBe("slm");
-    expect(f.llm.profile()).toBe("reduced");
-    expect(f.llm.model).toBe("slm-model");
-    expect(f.records.some((r) => r.level === "warn" && r.msg === "llm failover")).toBe(true);
-
-    await f.llm.chat(REQUEST);
-    expect(f.primary.calls).toBe(2);
-    expect(f.slm.calls).toBe(2);
-  });
-
-  it("reports the full profile while the secondary is active", async () => {
+  it("fails over primary to secondary with degraded status and reasons", async () => {
     const f = fixture();
     f.llm.start();
     f.primary.chatQueue.push(retryable(f.primary), retryable(f.primary));
@@ -256,11 +227,20 @@ describe("ResilientLlm", () => {
     const res = await f.llm.chat(REQUEST);
 
     expect(res.content).toBe("secondary");
-    expect(f.status.get("llm")).toMatchObject({
+    expect(f.status.get("llm")).toEqual({
+      desired: "primary",
       active: "secondary",
       state: "degraded",
-      details: { activeEndpoint: "secondary", profile: "full" },
+      reasons: ["primary unavailable: primary: HTTP 503; using secondary"],
+      details: { activeEndpoint: "secondary" },
     });
+    expect(f.llm.activeRole()).toBe("secondary");
+    expect(f.llm.model).toBe("secondary-model");
+    expect(f.records.some((r) => r.level === "warn" && r.msg === "llm failover")).toBe(true);
+
+    await f.llm.chat(REQUEST);
+    expect(f.primary.calls).toBe(2);
+    expect(f.secondary.calls).toBe(2);
   });
 
   it("does not fail over on a non-retryable error", async () => {
@@ -310,7 +290,7 @@ describe("ResilientLlm", () => {
       active: "primary",
       state: "ok",
       reasons: [],
-      details: { activeEndpoint: "primary", profile: "full" },
+      details: { activeEndpoint: "primary" },
     });
     expect(switches).toEqual([
       ["secondary", "primary"],
@@ -340,30 +320,6 @@ describe("ResilientLlm", () => {
     f.primary.healthy = true;
     await vi.advanceTimersByTimeAsync(1000); // healthy 1 again
     expect(f.llm.activeRole()).toBe("secondary");
-    f.llm.stop();
-  });
-
-  it("moves up to a recovered middle endpoint and keeps probing the primary", async () => {
-    vi.useFakeTimers();
-    const f = fixture();
-    f.llm.start();
-    f.primary.healthy = false;
-    f.secondary.healthy = false;
-    f.primary.chatQueue.push(retryable(f.primary), retryable(f.primary));
-    f.secondary.chatQueue.push(retryable(f.secondary), retryable(f.secondary));
-    await f.llm.chat(REQUEST);
-    expect(f.llm.activeRole()).toBe("slm");
-
-    await vi.advanceTimersByTimeAsync(1000);
-    f.secondary.healthy = true;
-    await vi.advanceTimersByTimeAsync(2000);
-    expect(f.llm.activeRole()).toBe("secondary");
-    expect(f.status.get("llm")).toMatchObject({ active: "secondary", state: "degraded" });
-
-    f.primary.healthy = true;
-    await vi.advanceTimersByTimeAsync(2000);
-    expect(f.llm.activeRole()).toBe("primary");
-    expect(f.status.get("llm")?.state).toBe("ok");
     f.llm.stop();
   });
 
@@ -435,13 +391,12 @@ describe("ResilientLlm", () => {
     f.llm.start();
     f.primary.chatQueue.push(retryable(f.primary), retryable(f.primary));
     f.secondary.chatQueue.push(retryable(f.secondary), retryable(f.secondary));
-    f.slm.chatQueue.push(retryable(f.slm), retryable(f.slm));
 
     const err = await f.llm.chat(REQUEST).catch((e: unknown) => e);
 
     expect(err).toBeInstanceOf(LlmUnavailableError);
     const failures = (err as LlmUnavailableError).failures;
-    expect(failures.map((x) => x.role)).toEqual(["primary", "secondary", "slm"]);
+    expect(failures.map((x) => x.role)).toEqual(["primary", "secondary"]);
     expect((err as Error).message).toContain("primary (primary): primary: HTTP 503");
     expect(f.status.get("llm")?.state).toBe("unavailable");
   });
@@ -449,7 +404,6 @@ describe("ResilientLlm", () => {
   it("health succeeds when any endpoint is healthy and fails when none is", async () => {
     const f = fixture();
     f.primary.healthy = false;
-    f.slm.healthy = false;
     await expect(f.llm.health()).resolves.toBeUndefined();
 
     f.secondary.healthy = false;

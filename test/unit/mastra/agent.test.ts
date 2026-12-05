@@ -48,14 +48,13 @@ function toolReply(name: string, id = `call-${name}`, word = "hi") {
 }
 
 describe("createAgentRuntime: plain answers and tool rounds", () => {
-  it("returns a plain answer with no tool calls in the full profile", async () => {
+  it("returns a plain answer with no tool calls", async () => {
     const llm = new ScriptedLlm([{ text: "hello there" }]);
     const runtime = createAgentRuntime(baseOptions(llm));
     const result = await runtime.generate({ messages: [{ role: "user", content: "hi" }] });
     expect(result.text).toBe("hello there");
     expect(result.finishReason).toBe("stop");
     expect(result.toolCalls).toEqual([]);
-    expect(result.profile).toBe("full");
     expect(llm.requests).toHaveLength(1);
   });
 
@@ -88,7 +87,7 @@ describe("createAgentRuntime: plain answers and tool rounds", () => {
     expect(sent?.description).toBe("echo tool");
   });
 
-  it("runs two tool rounds in a multi-step plan in the full profile", async () => {
+  it("runs two tool rounds in a multi-step plan", async () => {
     const runs: string[] = [];
     const llm = new ScriptedLlm([
       toolReply("first", "c1"),
@@ -115,7 +114,7 @@ describe("createAgentRuntime: plain answers and tool rounds", () => {
     expect(llm.requests).toHaveLength(3);
   });
 
-  it("stops the full profile at maxSteps model calls", async () => {
+  it("stops at maxSteps model calls", async () => {
     const llm = new ScriptedLlm([toolReply("echo")]);
     const runtime = createAgentRuntime({
       ...baseOptions(llm),
@@ -127,74 +126,8 @@ describe("createAgentRuntime: plain answers and tool rounds", () => {
   });
 });
 
-describe("createAgentRuntime: profile of the answer", () => {
-  it("reports the profile that answered when the LLM fails over during the request", async () => {
-    // The first call is answered after the LLM has switched to the reduced (SLM) endpoint.
-    class FailingOver extends ScriptedLlm {
-      override async chat(req: Parameters<ScriptedLlm["chat"]>[0]) {
-        const reply = await super.chat(req);
-        this.setProfile("reduced");
-        return reply;
-      }
-    }
-    const llm = new FailingOver([{ text: "served by the small model" }]);
-    const runtime = createAgentRuntime(baseOptions(llm));
-    const result = await runtime.generate({ messages: [{ role: "user", content: "x" }] });
-    expect(result.profile).toBe("reduced");
-    expect(result.text).toBe("served by the small model");
-  });
-});
-
-describe("createAgentRuntime: reduced profile", () => {
-  it("stops after one tool round even when the model keeps asking for tools", async () => {
-    const runs: unknown[] = [];
-    const llm = new ScriptedLlm([toolReply("echo")]);
-    llm.setProfile("reduced");
-    const runtime = createAgentRuntime({
-      ...baseOptions(llm),
-      maxSteps: 10,
-      tools: () => [makeTool("echo", undefined, runs)],
-    });
-    const result = await runtime.generate({ messages: [{ role: "user", content: "x" }] });
-    expect(result.profile).toBe("reduced");
-    expect(llm.requests).toHaveLength(2);
-    expect(runs).toHaveLength(1);
-  });
-
-  it("executes only the first of several tool calls in one reply and logs the rest", async () => {
-    const runs: string[] = [];
-    const entries: LogEntry[] = [];
-    const llm = new ScriptedLlm([
-      {
-        toolCalls: [
-          { id: "a", name: "alpha", arguments: '{"word":"1"}' },
-          { id: "b", name: "beta", arguments: '{"word":"2"}' },
-        ],
-      },
-      { text: "fine" },
-    ]);
-    llm.setProfile("reduced");
-    const runtime = createAgentRuntime({
-      ...baseOptions(llm, entries),
-      tools: () => [
-        makeTool("alpha", async () => {
-          runs.push("alpha");
-          return {};
-        }),
-        makeTool("beta", async () => {
-          runs.push("beta");
-          return {};
-        }),
-      ],
-    });
-    const result = await runtime.generate({ messages: [{ role: "user", content: "x" }] });
-    expect(runs).toEqual(["alpha"]);
-    expect(result.toolCalls.map((c) => c.name)).toEqual(["alpha", "beta"]);
-    expect(result.toolCalls[1]?.error).toMatch(/reduced profile/);
-    expect(entries.some((e) => e.level === "warn" && /dropped/.test(e.msg))).toBe(true);
-  });
-
-  it("executes every tool call of one reply in the full profile", async () => {
+describe("createAgentRuntime: tool calls and limits", () => {
+  it("executes every tool call of one reply ", async () => {
     const runs: string[] = [];
     const llm = new ScriptedLlm([
       {
@@ -222,16 +155,10 @@ describe("createAgentRuntime: reduced profile", () => {
     expect(runs.sort()).toEqual(["alpha", "beta"]);
   });
 
-  it("reports the cap in describe()", () => {
+  it("reports the configured cap in describe()", () => {
     const llm = new ScriptedLlm([{ text: "x" }]);
-    llm.setProfile("reduced");
     const runtime = createAgentRuntime({ ...baseOptions(llm), maxSteps: 9 });
-    expect(runtime.describe()).toEqual({
-      profile: "reduced",
-      maxSteps: 2,
-      tools: [],
-      skills: 0,
-    });
+    expect(runtime.describe()).toEqual({ maxSteps: 9, tools: [], skills: 0 });
   });
 });
 

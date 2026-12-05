@@ -7,10 +7,11 @@ import { type Config, ConfigSchema } from "../../../src/config/schema.js";
 
 /** Builds a valid configuration with the given overrides applied to the minimal input. */
 function cfg(overrides: Record<string, unknown> = {}): Config {
+  const llm = { primary: { baseUrl: "https://p.test/v1", model: "m" } };
+  const merged = { auth: { token: "t" }, llm, ...overrides };
   return ConfigSchema.parse({
-    auth: { token: "t" },
-    llm: { mode: "slm" },
-    ...overrides,
+    ...merged,
+    llm: { ...llm, ...(overrides.llm as object | undefined) },
   });
 }
 
@@ -41,7 +42,7 @@ describe("decideReload", () => {
 
   it("keeps the old config and reports structural keys when a structural key changed", () => {
     const running = cfg();
-    const candidate = cfg({ llm: { mode: "slm", primary: undefined, probe: { intervalMs: 999 } } });
+    const candidate = cfg({ llm: { probe: { intervalMs: 999 } } });
     const decision = decideReload({ running, live: running, candidate });
     expect(decision.kind).toBe("restart-required");
     if (decision.kind === "restart-required") {
@@ -53,14 +54,14 @@ describe("decideReload", () => {
     const running = cfg();
     const candidate = cfg({
       agent: { instructions: "new" },
-      llm: { mode: "slm", probe: { intervalMs: 999 } },
+      llm: { probe: { intervalMs: 999 } },
     });
     expect(decideReload({ running, live: running, candidate }).kind).toBe("restart-required");
   });
 
   it("clears restart-required when a later candidate has no structural diff from running", () => {
     const running = cfg();
-    const structural = cfg({ llm: { mode: "slm", probe: { intervalMs: 999 } } });
+    const structural = cfg({ llm: { probe: { intervalMs: 999 } } });
     const live = running;
     expect(decideReload({ running, live, candidate: structural }).kind).toBe("restart-required");
     // The operator reverted the structural change: the same live config applies again.

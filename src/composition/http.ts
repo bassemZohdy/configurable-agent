@@ -3,7 +3,6 @@
  * the MCP endpoint.
  */
 import { readFileSync } from "node:fs";
-import type { ResilientLlm } from "../adapters/llm/resilient.js";
 import { registerChatRoutes } from "../api/chat-completions.js";
 import { buildCapabilitiesDocument, registerHealthRoutes } from "../api/health.js";
 import { registerMcpRoute } from "../api/mcp-endpoint.js";
@@ -22,14 +21,10 @@ export interface HttpDeps {
   agent: AgentRuntime;
   /** Run service for run routes. */
   runs: RunService;
-  /** LLM layer, for the profile in the capabilities document. */
-  llm: ResilientLlm;
   /** Skills, for the catalog in the capabilities document. */
   skills: SkillsComponents;
   /** RAG capability, for the cached ingest statistics. */
   rag: RagRuntime;
-  /** Build flavour from the environment. */
-  flavor: string;
 }
 
 /**
@@ -84,9 +79,7 @@ export function capabilities(rt: Runtime, deps: HttpDeps): unknown {
   return buildCapabilitiesDocument({
     status: rt.status,
     skills: deps.skills.manager.catalog(),
-    profile: deps.llm.profile(),
     restartRequired: rt.restartRequired,
-    flavor: deps.flavor,
     version: packageVersion(),
     extra: { rag: deps.rag.cachedStats() ?? null, runs: { active: deps.runs.active() } },
   });

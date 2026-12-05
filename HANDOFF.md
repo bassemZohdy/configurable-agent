@@ -1,66 +1,56 @@
-# Handoff: configurable-agent (task CA-1)
+# Handoff: configurable-agent (tasks CA-1 and CA-2)
 
-Written 2026-12-04 for continuing this work from another environment. Read this first, then `README.md` (what the service does) and `docs/adr/` (decisions).
+Read this first, then `README.md` (what the service does) and `docs/adr/` (decisions).
 
 ## Where things are
 
 - Repo: https://github.com/bassemZohdy/configurable-agent
-- Working branch: `feature/CA-1-configurable-agent`. `main` and `develop` hold only the initial scaffold.
-- Workflow: feature branch from `develop`, tests first, commit messages reference `CA-1`, merge into `develop` when everything below is done. Do not commit to `main` or `develop` directly.
-- Toolchain: Node 22.13 or newer (Node 24 in the images), npm, TypeScript 6, Vitest 5, Biome. All dependencies are pinned exactly (`.npmrc` has `save-exact=true`). Ask the owner before adding any dependency.
+- CA-1 (`feature/CA-1-configurable-agent`) is merged into `develop`.
+- CA-2 (`feature/CA-2-remove-embedded-llm`) removes the embedded local model. Decision: the LLM is always an OpenAI-compatible API endpoint given in configuration (ADR 0008). Nothing is committed yet on that branch.
+- Workflow: feature branch from `develop`, tests first, commit messages reference the task ID, merge into `develop` when everything is verified. Do not commit to `main` or `develop` directly.
+- Toolchain: Node 22.13 or newer (Node 24 in the image), npm, TypeScript 6, Vitest 5, Biome. All dependencies are pinned exactly (`.npmrc` has `save-exact=true`). Ask the owner before adding any dependency.
 
 ```sh
 npm ci
-npm run lint && npm run typecheck && npm test   # unit: about 900 tests
+npm run lint && npm run typecheck && npm test   # unit tests
 npm run build
 npm run test:integration                        # needs Docker
+docker buildx build -f docker/Dockerfile -t configurable-agent:local .
 ```
 
-## What is done and verified (in this branch)
+## What is done and verified
 
-| Area | Location | Evidence at handoff |
+| Area | Location | Evidence |
 |---|---|---|
-| Config: schema, layering, secrets, redaction, reload decisions | `src/config` | unit tests pass |
-| Core ports, status registry, retry, breaker, probe, masking | `src/core` | unit tests pass |
-| LLM: OpenAI-compatible adapter, failover chain, local-model supervisor | `src/adapters/llm` | unit tests pass, supervisor tested against a fake server as a real child process |
-| State: libSQL and Postgres, locked migrations, schema version 2 | `src/adapters/state` | conformance suite passes on libSQL and on Postgres in a container; Postgres outage test passes |
-| Embedders and vector stores, index metadata guard | `src/adapters/embeddings`, `src/adapters/vectors` | conformance suite passes on libSQL and pgvector |
-| RAG: folder and URL sources, chunker, ingest with retries and quarantine, `rag_search` tool | `src/adapters/rag` | unit tests pass |
-| Skills: discovery, validation, Git registries, script allowlist | `src/adapters/skills` | unit tests pass |
-| MCP tools with per-server timeout and breaker | `src/adapters/tools` | unit tests pass against a fake stdio server |
-| Agent runtime and model bridge (the only Mastra-facing layer besides adapters) | `src/mastra` | unit tests pass |
-| Run workflow: start, status, pause, resume, cancel, recovery, idempotent tool calls | `src/mastra/run-workflow.ts`, `src/core/runs.ts` | unit tests pass |
-| HTTP: chat completions, Run API, health, ready, capabilities, MCP endpoint | `src/api` | unit tests pass on a real server |
-| Startup, hot reload, shutdown, CLI commands | `src/composition`, `src/lifecycle.ts`, `src/main.ts` | in-process lifecycle tests and CLI smoke tests pass |
-| slim image | `docker/Dockerfile --target slim` | built and run read-only as non-root: health, auth, capabilities, chat all worked |
+| Config: schema, layering, secrets, redaction, reload decisions | `src/config` | unit tests |
+| Core ports, status registry, retry, breaker, probe, masking | `src/core` | unit tests |
+| LLM: OpenAI-compatible adapter, primary then secondary failover, probe and return to primary | `src/adapters/llm`, `src/composition/llm.ts` | unit tests, failure suite |
+| State: libSQL and Postgres, locked migrations, schema version 2 | `src/adapters/state` | conformance suite on libSQL and Postgres |
+| Embedders and vector stores, index metadata guard | `src/adapters/embeddings`, `src/adapters/vectors` | conformance suite on libSQL and pgvector |
+| RAG: folder and URL sources, chunker, ingest with retries and quarantine, `rag_search` tool | `src/adapters/rag` | unit tests |
+| Skills: discovery, validation, Git registries, script allowlist | `src/adapters/skills` | unit tests |
+| MCP tools with per-server timeout and breaker | `src/adapters/tools` | unit tests |
+| Agent runtime and model bridge (the only Mastra-facing layer besides adapters) | `src/mastra` | unit tests |
+| Run workflow: start, status, pause, resume, cancel, recovery, idempotent tool calls | `src/mastra/run-workflow.ts`, `src/core/runs.ts` | unit tests |
+| HTTP: chat completions, Run API, health, ready, capabilities, MCP endpoint | `src/api` | unit tests on a real server |
+| Startup, hot reload, shutdown, CLI commands | `src/composition`, `src/lifecycle.ts`, `src/main.ts` | lifecycle tests, CLI smoke tests |
+| Single image | `docker/Dockerfile` (default target) | see "Not finished" for the verification status |
 
 ## What is not finished
 
-Do these in order.
-
-1. **Process-level failure-injection and crash-recovery suites.** Files expected under `test/failure/` (`config`, `llm-endpoint`, `skills`, `postgres`, `admin-commands`) and `test/recovery/crash.test.ts`, with a shared helper `test/helpers/service-process.ts` that starts `node dist/main.js serve` as a child process. They were being written on another machine when this file was pushed and may arrive in a later commit; if they are missing, write them. They must assert the rules listed under "Rules the tests must prove" below.
-2. **Small fixes that travel with item 1** (check whether each is already in the branch):
-   - `test/unit/tools/registry.test.ts` is flaky under parallel load (5 s default timeout while spawning child processes); give process-spawning MCP tests a longer timeout.
-   - `IngestIndex.assertCompatible` should be async; remove the caching adapter in `src/composition/rag.ts`.
-   - Environment variable `DATA_DIR` for `state.dataDir`.
-   - Trace export over OTLP (`src/mastra/observability.ts`) with redaction: sensitive fields filtered, model and tool payloads not exported.
-   - Mask OTLP export error text at the source in `src/adapters/telemetry/otlp.ts`.
-3. **Rebuild and test both images** after the last Dockerfile change (readable baked embedder, trimmed runtime binaries):
-   - slim: confirm `/capabilities` shows `embeddings` as `ok` (it was `unavailable` before the permission fix) and note the new image size.
-   - slm: never built to completion. Confirm the llama.cpp tag in `LLAMA_CPP_REF` builds, the model checksum matches, the server starts under the supervisor, a chat completes with the bundled model, `/capabilities` shows `profile: "reduced"`, and killing `llama-server` inside the container triggers a restart.
-   - Multi-arch: `docker buildx build --platform linux/amd64,linux/arm64` for both targets. The arm64 llama.cpp build is slow under emulation; a native arm64 runner is better.
-   - compose: `docker compose -f docker/compose.yaml up --build`, then run `migrate`, `ingest`, `reindex` as one-off commands.
-4. **Generate `config/examples/config.schema.json`** from `configJsonSchema()` in `src/config/schema.ts` (the README links to it; the file does not exist yet) and add a unit test that fails when it is out of date.
-5. **CI:** `.github/workflows/ci.yml` runs lint, typecheck, unit tests, build and integration tests. Add an image build job (both targets, both architectures) once item 3 passes. It has never run; watch the first run.
-6. **Docs to finish:** tick off `TODO.md`, complete `CHANGELOG.md`, re-check every README statement against the code (especially the environment variable list and the slm sizing table), and add an ADR for anything in "Known gaps" that stays.
-7. **Final check:** go through the original brief line by line (it is summarised in `README.md` and the ADRs) and cite a test or command output for each requirement. Then merge into `develop`.
+1. **Verify CA-2.** Run the gate in the order given in the TODO and record the output: `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`, `npx vitest run --project integration test/failure test/recovery`, and the image build above (it must work without `--target`).
+2. **Multi-arch:** `docker buildx build --platform linux/amd64,linux/arm64 -f docker/Dockerfile .`.
+3. **Compose:** `docker compose -f docker/compose.yaml up --build`, then run `migrate`, `ingest` and `reindex` as one-off commands.
+4. **CI:** `.github/workflows/ci.yml` runs lint, typecheck, unit tests, build and integration tests. Add an image build job (both architectures). It has never run; watch the first run.
+5. **Final check** against the original brief, line by line, citing a test or command output for each requirement.
 
 ## Rules the tests must prove
 
 - Invalid, conflicting or secret-bearing config exits with code 2 and names every problem.
+- A service started with no LLM endpoint exits with code 2 and names `LLM_API_BASE_URL`, `LLM_MODEL` and `LLM_API_KEY`. Admin commands run without one.
 - A configured but unreachable capability at startup exits with code 1 and one line `startup failed: <capability>: <setting>: <cause>`.
 - With nothing configured except auth and an LLM, the embedded defaults are active and reported in `/capabilities`.
-- Dropping the primary LLM fails over to the secondary, then to the local model, marked `degraded`; the primary is probed and traffic returns to it. On the local model the profile is `reduced`.
+- Dropping the primary LLM fails over to the secondary, marked `degraded`; the primary is probed and traffic returns to it. With both endpoints down, chat returns 503 with `Retry-After` and the process stays up.
 - Stopping Postgres makes `/ready` return 503; no SQLite file is ever created; the service recovers when Postgres returns.
 - A corrupt `SKILL.md` is skipped and listed in `/capabilities`; scripts run only for allowlisted skills.
 - Killing the process in the middle of a run: after restart the same run id completes and the side-effecting tool call happened exactly once.
@@ -72,7 +62,7 @@ Do these in order.
 - **Mastra 1.87.0 specifics** (all verified in `test/spike/`, which is kept as executable documentation):
   - `PostgresStore.init()` does nothing when `disableInit: true`; the Postgres adapter therefore does not set it. The libSQL adapter does.
   - After a crash, a run is picked up only once its lease expires (15 s by default) and the interrupted step re-runs from its start. Suspended runs wait for `resume`.
-  - `maxSteps` counts model calls. `2` means one tool round plus the final answer; this is the reduced profile.
+  - `maxSteps` counts model calls. `2` means one tool round plus the final answer.
   - Passing an invalid skill directory to Mastra is silently ignored, which is why skills are validated first.
   - `LibSQLVector` holds a long write transaction per upsert, so default vectors live in `vectors.db`, not `agent.db` (ADR 0007).
 - **`@mastra/rag` is deliberately not used**: it pulls in an AWS SDK the owner declined (ADR 0006).
@@ -80,6 +70,7 @@ Do these in order.
 - **Credential masking is centralised** in `src/core/mask.ts` and applied by the status registry, the logger and `StartupError`. It fails closed: ambiguous text near a URL is hidden entirely. Do not add per-call-site masking logic; extend the central functions and their tests.
 - **Layering rule:** `src/core`, `src/config` and `src/api` must not import `@mastra/*`. Adapters and `src/mastra` may.
 - **Port 0 is not accepted** by the config schema; tests pick a free port themselves.
+- **`llm.primary` is checked at service start, not in the schema,** so admin commands can run without it. The check is `requireLlmPrimary` in `src/config/schema.ts`, called from `startService`.
 - **Integration tests use Testcontainers** with `pgvector/pgvector:pg17`. If container start hangs, check that `docker pull` works at all (on the original machine a stuck credential helper blocked pulls; an empty `DOCKER_CONFIG` directory worked around it, and that workaround must stay out of the repo).
 
 ## Known gaps to decide on
@@ -91,11 +82,12 @@ Do these in order.
 - An explicit pause takes effect at the start of the next agent step, so a run with a single model call may finish before pausing.
 - The MCP endpoint test lists tools and checks auth but does not execute a run through MCP.
 - The redirect-loop check in the URL source compares raw strings; the hop limit still bounds it.
+- There is no offline fallback for the LLM by design (ADR 0008). Whether to offer an optional, operator-run local secondary is a documentation question, not a code one.
 
 ## Decisions already made with the owner
 
 - Extra dependencies approved: `yaml`, `zod`, `@mastra/fastembed`, and Biome as a dev tool. No cloud storage SDK.
+- The LLM is always an external OpenAI-compatible API; the image has no chat model and no inference server (ADR 0008).
 - RAG sources are `folder` and `url`; object storage is mounted onto a folder (ADR 0001).
-- Bundled model for slm: Qwen3-4B-Instruct-2507 `Q4_K_M` (Apache-2.0).
-- Every flavor bakes the small local embedder; "slim" means no chat model.
+- The image bakes the small local embedder (BGE-small, 384 dimensions).
 - Push to GitHub only when the owner asks.
