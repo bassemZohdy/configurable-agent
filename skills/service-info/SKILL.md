@@ -11,7 +11,7 @@ This agent runs as a single process. Each capability (LLM, embeddings, state, ve
 When asked what the agent can do:
 
 1. Describe only capabilities that are active. Do not promise tools that are not listed.
-2. If the profile is `reduced`, say that a small local model is in use and that multi-step tool plans are disabled.
+2. If the `llm` capability is `degraded`, say that the primary model endpoint is down, that the secondary endpoint is answering, and repeat the reason in plain words.
 3. If a capability is `degraded`, repeat its reason in plain words and say that requests still work.
 
 See `references/capabilities.md` for the meaning of each field.

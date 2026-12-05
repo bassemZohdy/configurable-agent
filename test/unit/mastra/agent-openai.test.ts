@@ -27,11 +27,10 @@ function runtimeOverHttp(tools: AgentTool[]) {
     model: "fake-chat",
     requestTimeoutMs: 5000,
   });
-  const llm = Object.assign(provider, { profile: () => "full" as const });
   const runtime = createAgentRuntime({
     name: "http-agent",
     instructions: () => "HTTP INSTRUCTIONS",
-    llm,
+    llm: provider,
     tools: () => tools,
     skillDirs: () => [],
     maxSteps: 4,

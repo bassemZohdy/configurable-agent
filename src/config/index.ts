@@ -8,4 +8,5 @@ export {
   configJsonSchema,
   diffConfig,
   LIVE_RELOADABLE_KEYS,
+  requireLlmPrimary,
 } from "./schema.js";

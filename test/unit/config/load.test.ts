@@ -31,7 +31,6 @@ describe("loadConfig defaults", () => {
     const { config, sources } = load([]);
     expect(config.server.port).toBe(8080);
     expect(config.auth).toEqual({ disabled: true });
-    expect(config.llm.mode).toBe("auto");
     expect(sources["server.port"]).toBe("default");
   });
 
@@ -90,15 +89,13 @@ describe("layering", () => {
 
   it("flags override env and file", () => {
     const { config, sources } = load(
-      ["--config", CFG, "--port", "9200", "--log-level", "error", "--llm-mode", "slm"],
-      { PORT: "9100", LLM_MODE: "api" },
+      ["--config", CFG, "--port", "9200", "--log-level", "error"],
+      { PORT: "9100" },
       { [CFG]: file },
     );
     expect(config.server.port).toBe(9200);
     expect(config.telemetry.logLevel).toBe("error");
-    expect(config.llm.mode).toBe("slm");
     expect(sources["server.port"]).toBe("flag");
-    expect(sources["llm.mode"]).toBe("flag");
   });
 
   it("uses CONFIG_FILE when no --config flag is given, and the flag wins over it", () => {
@@ -253,10 +250,6 @@ describe("invalid values", () => {
     );
   });
 
-  it("names the variable for an invalid LLM_MODE", () => {
-    expectConfigError(() => load([], { LLM_MODE: "gpt" }), /LLM_MODE/);
-  });
-
   it("names the variable for an invalid boolean", () => {
     expectConfigError(() => load([], { AUTH_DISABLED: "yes" }), /AUTH_DISABLED/);
     expectConfigError(() => load([], { MCP_SERVER_ENABLED: "1" }), /MCP_SERVER_ENABLED/);
@@ -268,8 +261,14 @@ describe("invalid values", () => {
 });
 
 describe("cross-field rules", () => {
-  it("requires llm.primary in api mode", () => {
-    expectConfigError(() => load([], { LLM_MODE: "api" }), /llm\.mode.*api.*llm\.primary/);
+  it("loads without an LLM endpoint: only starting the service requires one", () => {
+    expect(load([]).config.llm.primary).toBeUndefined();
+  });
+
+  it("accepts a primary endpoint set in the config file", () => {
+    const file = "llm:\n  primary:\n    baseUrl: https://p.test/v1\n    model: m\n";
+    const { config } = load(["--config", CFG], {}, { [CFG]: file });
+    expect(config.llm.primary?.model).toBe("m");
   });
 
   it("rejects llm.secondary without llm.primary", () => {
@@ -343,10 +342,10 @@ describe("cross-field rules", () => {
 
   it("reports every issue in one error", () => {
     const error = expectConfigError(
-      () => load([], { LLM_MODE: "api", LLM_SECONDARY_MODEL: "m", DATABASE_URL: "mysql://x" }),
-      /llm\.mode/,
+      () => load([], { LLM_SECONDARY_MODEL: "m", DATABASE_URL: "mysql://x" }),
+      /llm\.secondary/,
     );
-    expect(error.issues.length).toBeGreaterThanOrEqual(3);
+    expect(error.issues.length).toBeGreaterThanOrEqual(2);
     expect(error.issues.join("\n")).toMatch(/llm\.primary/);
     expect(error.issues.join("\n")).toMatch(/state\.databaseUrl/);
   });

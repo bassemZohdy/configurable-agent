@@ -18,7 +18,7 @@ import type { StatusRegistry } from "../../core/status.js";
 import { LlmHttpError } from "./openai-compatible.js";
 
 /** Position of an endpoint in the failover order. */
-export type EndpointRole = "primary" | "secondary" | "slm";
+export type EndpointRole = "primary" | "secondary";
 
 /** One endpoint in priority order. */
 export interface LlmEndpoint {
@@ -183,14 +183,6 @@ export class ResilientLlm implements LlmProvider {
    */
   activeRole(): EndpointRole {
     return this.at(this.activeIndex).role;
-  }
-
-  /**
-   * Prompt profile for the active endpoint: `reduced` on the local small model, else `full`.
-   * @returns The profile name.
-   */
-  profile(): "full" | "reduced" {
-    return this.activeRole() === "slm" ? "reduced" : "full";
   }
 
   /**
@@ -469,7 +461,7 @@ export class ResilientLlm implements LlmProvider {
       active: active.provider.id,
       state,
       reasons,
-      details: { activeEndpoint: active.role, profile: this.profile() },
+      details: { activeEndpoint: active.role },
     });
   }
 

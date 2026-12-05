@@ -35,8 +35,6 @@ export interface ChatRouteDeps {
   now?: () => number;
 }
 
-/** Header that reports the prompt profile the answer was produced with. */
-const PROFILE_HEADER = "x-agent-profile";
 const COMPLETIONS_PATH = "/v1/chat/completions";
 const MODELS_PATH = "/v1/models";
 const OWNER = "configurable-agent";
@@ -157,25 +155,20 @@ async function sendReply(
 ): Promise<void> {
   const result = await agent.generate(input);
   if (result.finishReason === "error") throw upstreamFailure();
-  sendJson(
-    ctx.res,
-    200,
-    {
-      id: meta.id,
-      object: "chat.completion",
-      created: meta.created,
-      model: meta.model,
-      choices: [
-        {
-          index: 0,
-          message: { role: "assistant", content: result.text },
-          finish_reason: finishReasonOf(result.finishReason),
-        },
-      ],
-      usage: usageBody(result.usage),
-    },
-    { [PROFILE_HEADER]: result.profile },
-  );
+  sendJson(ctx.res, 200, {
+    id: meta.id,
+    object: "chat.completion",
+    created: meta.created,
+    model: meta.model,
+    choices: [
+      {
+        index: 0,
+        message: { role: "assistant", content: result.text },
+        finish_reason: finishReasonOf(result.finishReason),
+      },
+    ],
+    usage: usageBody(result.usage),
+  });
 }
 
 /**
@@ -197,7 +190,6 @@ async function streamReply(
 ): Promise<void> {
   const events = agent.stream(input)[Symbol.asyncIterator]();
   const first = await events.next();
-  ctx.res.setHeader(PROFILE_HEADER, agent.describe().profile);
   const sse = startSse(ctx.res);
   sse.send(chunk(meta, [{ index: 0, delta: { role: "assistant" }, finish_reason: null }]));
   try {

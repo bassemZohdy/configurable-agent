@@ -12,5 +12,18 @@ Task CA-1: build configurable-agent. Estimates are working hours.
 - [ ] M7 Skills and MCP tools (6h)
 - [ ] M8 Run workflow, Run API, idempotency, recovery, MCP server endpoint (8h)
 - [ ] M9 Hot reload, SIGTERM drain, telemetry (5h)
-- [ ] M10 slm supervisor, Dockerfile targets, compose, multi-arch, examples (6h)
+- [x] M10 Dockerfile targets, compose, multi-arch, examples (6h) (the local-model part was dropped in CA-2)
 - [ ] M11 Failure-injection and crash-recovery suites, README, ADRs (8h)
+
+Task CA-2: the LLM is always an external OpenAI-compatible API (ADR 0008). Branch
+`feature/CA-2-remove-embedded-llm`.
+
+- [x] Decision and ADR 0008; remove ADR 0002 and ADR 0005 (0.5h)
+- [x] Tests first: service start without an LLM endpoint exits with a config error (0.5h)
+- [x] Config: drop the mode setting, the local-model settings and their flags and variables (1h)
+- [x] Composition: primary then secondary endpoints only; remove the local-model supervisor and its tests (1.5h)
+- [x] Remove the `reduced` profile, `profile` and `flavor` fields, and the `x-agent-profile` header (1.5h)
+- [x] Docker: one image target, no inference-server or model stages; compose and examples updated (1h)
+- [x] Failure tests: local-model scenario removed; failover and all-down scenarios kept (0.5h)
+- [x] Docs: README, CHANGELOG, HANDOFF, `.env.example`, skills, config schema regenerated (1h)
+- [ ] Verify: lint, typecheck, unit, build, integration, failure and recovery suites, image build (see HANDOFF)

@@ -67,11 +67,6 @@ export class RunLlm {
     private readonly script: RunReply[] | ((messages: unknown[]) => RunReply | undefined),
   ) {}
 
-  /** @returns The prompt profile reported to the runtime. */
-  profile(): "full" {
-    return "full";
-  }
-
   /**
    * Answers one request from the script.
    * @param req Chat request from the agent.

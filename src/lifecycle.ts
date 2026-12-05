@@ -20,6 +20,7 @@ import { buildState } from "./composition/state.js";
 import { loadConfig } from "./config/load.js";
 import { maskUrl, redactConfig } from "./config/redact.js";
 import { ConfigWatcher } from "./config/reload.js";
+import { requireLlmPrimary } from "./config/schema.js";
 import { nonEmptyValue } from "./config/secrets.js";
 import type { Embedder, Logger } from "./core/ports.js";
 import type { RunService } from "./core/runs.js";
@@ -71,6 +72,7 @@ const TELEMETRY = "telemetry";
  */
 export async function startService(opts: StartOptions): Promise<RunningService> {
   const loaded = loadConfig({ argv: opts.argv, env: opts.env });
+  requireLlmPrimary(loaded.config);
   const logger = opts.logger ?? createJsonLogger({ level: loaded.config.telemetry.logLevel });
   const rt = createRuntime(loaded.config, logger, { embedder: opts.embedder });
   rt.skillDirsOptional = loaded.sources["skills.dirs"] === "default";
@@ -106,12 +108,11 @@ async function bootAll(rt: Runtime, opts: StartOptions): Promise<RunningService>
   const { agent, runs } = await buildAgent(rt, { state, llm: llm.llm, skills, mcp, rag });
   const recovered = await runs.recover();
   rt.logger.info("runs recovered", { restarted: recovered.restarted });
-  const flavor = opts.env.AGENT_FLAVOR ?? "slim";
-  const httpDeps: HttpDeps = { agent, runs, llm: llm.llm, skills, rag, flavor };
+  const httpDeps: HttpDeps = { agent, runs, skills, rag };
   const server = buildHttp(rt, httpDeps);
   rt.stack.add("http", () => server.close());
   const { port } = await server.listen(rt.config.server.port);
-  rt.logger.info("listening", { port, profile: llm.llm.profile(), flavor, plan: llm.plan.desired });
+  rt.logger.info("listening", { port });
   startWatcher(rt, rag, skills, opts);
   return {
     port,
