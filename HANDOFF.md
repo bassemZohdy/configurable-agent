@@ -64,6 +64,7 @@ The original brief is not in the repo (only quotes in the ADRs), so the line-by-
 | Failover, probe, return to primary; both down gives 503 with `Retry-After` | `test/failure/llm-endpoint.test.ts` |
 | Postgres down: `/ready` 503, no SQLite file, recovery | `postgres.test.ts`, `postgres-outage.test.ts` |
 | Corrupt `SKILL.md` skipped; scripts only for allowlisted skills | `test/failure/skills.test.ts` |
+| OTLP: logs and traces exported, flushed on `SIGTERM`, no secrets or prompt text | `test/failure/otlp-export.test.ts` (traces: `test/unit/lifecycle/traces.test.ts`) |
 | MCP endpoint serves the run tools and completes a run in the real service | `test/failure/mcp-endpoint.test.ts` (unit coverage in `test/unit/api/mcp-endpoint.test.ts`) |
 | Kill mid-run: same run completes, side effect once | `test/recovery/crash.test.ts`: SIGKILL case; waiting-for-input run survives restart |
 | `SIGTERM` drains or checkpoints, exits 0 | `crash.test.ts`: in-flight chat and long-run cases |
@@ -81,7 +82,7 @@ The brief itself is not available. On 2026-12-05 the owner chose to treat the re
 | Vectors in the same database by default | Met on Postgres (pgvector); on libSQL vectors are in `vectors.db` beside `agent.db` (ADR 0007) | `test/conformance/vectors.test.ts` on libSQL and pgvector |
 | The rules in the section below | Met | table above, all integration suites passing |
 
-Not verified here: the image build and the Compose stack with the agent service (see "What is not finished"), and the OTLP export against a real collector (unit tests use a fake exporter).
+Not verified here: the image build and the Compose stack with the agent service (see "What is not finished"), and OTLP export against a vendor collector. `test/failure/otlp-export.test.ts` runs the built service against a local HTTP receiver (it checks paths and that no secret or prompt text is present, but does not decode the protobuf).
 
 ## Rules the tests must prove
 
@@ -114,6 +115,7 @@ Not verified here: the image build and the Compose stack with the agent service 
 
 ## Known gaps to decide on
 
+- Trace spans are exported for runs (`/v1/runs`, MCP `run_agent`) only. Chat completions call the agent directly, so they export logs but no spans. Decide whether chat should be traced too.
 - `active()` and `limits.maxConcurrentRuns` are per process, not per cluster.
 - A crash between a tool's side effect and the write of its result can repeat that one call (ADR 0004). MCP servers receive the idempotency key in `_meta` and can deduplicate.
 - An explicit pause takes effect at the start of the next agent step, so a run with a single model call may finish before pausing.
