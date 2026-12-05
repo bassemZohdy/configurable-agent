@@ -49,6 +49,24 @@ Remaining:
 1. **Compose:** `docker compose -f docker/compose.yaml up --build`, then run `migrate`, `ingest` and `reindex` as one-off commands. Needs a machine that can build the image.
 2. **Final check** against the original brief, line by line, citing a test or command output for each requirement.
 
+## Evidence for the rules below (integration suites, all passing on 2026-12-05)
+
+The original brief is not in the repo (only quotes in the ADRs), so the line-by-line check against it is still open. This maps each rule below to the test that proves it.
+
+| Rule | Test |
+|---|---|
+| Invalid, conflicting or secret-bearing config exits 2 | `test/failure/config.test.ts`: unknown key, wrong schemaVersion, token with `AUTH_DISABLED`, no auth, literal secret |
+| No LLM endpoint exits 2 naming the settings | `config.test.ts`: "rejects a service start without an LLM endpoint" |
+| Admin commands run without an LLM | `test/failure/admin-commands.test.ts` |
+| Unreachable capability exits 1 | `config.test.ts`: LLM, `DATABASE_URL`, RAG folder, MCP command, OTLP endpoint |
+| Embedded defaults reported | `config.test.ts`: "starts with auth and a fake LLM, reports defaults" |
+| Failover, probe, return to primary; both down gives 503 with `Retry-After` | `test/failure/llm-endpoint.test.ts` |
+| Postgres down: `/ready` 503, no SQLite file, recovery | `postgres.test.ts`, `postgres-outage.test.ts` |
+| Corrupt `SKILL.md` skipped; scripts only for allowlisted skills | `test/failure/skills.test.ts` |
+| Kill mid-run: same run completes, side effect once | `test/recovery/crash.test.ts`: SIGKILL case; waiting-for-input run survives restart |
+| `SIGTERM` drains or checkpoints, exits 0 | `crash.test.ts`: in-flight chat and long-run cases |
+| No secret in logs, errors or `/capabilities` | `config.test.ts`: literal secret, token and API key never printed; `postgres-outage.test.ts`: no password |
+
 ## Rules the tests must prove
 
 - Invalid, conflicting or secret-bearing config exits with code 2 and names every problem.
