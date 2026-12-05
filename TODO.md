@@ -31,4 +31,4 @@ Task CA-2: the LLM is always an external OpenAI-compatible API (ADR 0008). Branc
 Still open (see HANDOFF, "What is not finished"):
 
 - [ ] Compose smoke test: `up --build`, then `migrate`, `ingest`, `reindex` as one-off commands
-- [ ] Final check against the original brief, line by line, with evidence per requirement
+- [x] Final check against the brief, partial: the original brief is unavailable, so the ADR quotes and HANDOFF rules stood in for it (see HANDOFF)

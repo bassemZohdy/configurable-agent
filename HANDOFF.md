@@ -69,6 +69,20 @@ The original brief is not in the repo (only quotes in the ADRs), so the line-by-
 | `SIGTERM` drains or checkpoints, exits 0 | `crash.test.ts`: in-flight chat and long-run cases |
 | No secret in logs, errors or `/capabilities` | `config.test.ts`: literal secret, token and API key never printed; `postgres-outage.test.ts`: no password |
 
+## Final check against the brief (partial)
+
+The brief itself is not available. On 2026-12-05 the owner chose to treat the requirements the ADRs quote from it, plus the rules in this file, as the brief. Anything in the original brief that is not quoted in `docs/adr` or listed here was not checked.
+
+| Requirement attributed to the brief | Status | Evidence |
+|---|---|---|
+| RAG sources: folders, URLs, object storage | Met with a documented deviation: object storage is a mounted folder | ADR 0001; `test/unit/rag/folder.test.ts`, `url.test.ts`, `sources.test.ts` |
+| Idempotency keys on steps with side effects | Met; a crash between a side effect and its stored result can repeat one call (ADR 0004) | `test/unit/runs/idempotency.test.ts`, `idempotent-wrapper.test.ts`; SIGKILL case in `test/recovery/crash.test.ts` |
+| Ask before adding dependencies beyond Mastra, database drivers, MCP, OpenTelemetry and test tools | Met | `package.json` holds only those plus the approved `yaml`, `zod`, `@mastra/fastembed` and Biome; `@mastra/rag` is absent (ADR 0006) |
+| Vectors in the same database by default | Met on Postgres (pgvector); on libSQL vectors are in `vectors.db` beside `agent.db` (ADR 0007) | `test/conformance/vectors.test.ts` on libSQL and pgvector |
+| The rules in the section below | Met | table above, all integration suites passing |
+
+Not verified here: the image build and the Compose stack with the agent service (see "What is not finished"), and the OTLP export against a real collector (unit tests use a fake exporter).
+
 ## Rules the tests must prove
 
 - Invalid, conflicting or secret-bearing config exits with code 2 and names every problem.
