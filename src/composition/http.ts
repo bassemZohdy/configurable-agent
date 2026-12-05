@@ -39,10 +39,7 @@ export function buildHttp(rt: Runtime, deps: HttpDeps): HttpServer {
   const server = createHttpServer({
     logger: rt.logger.child({ component: "http" }),
     auth: { disabled: cfg.auth.disabled, token: cfg.auth.token },
-    limits: {
-      maxRequestBytes: cfg.limits.maxRequestBytes,
-      requestTimeoutMs: cfg.limits.requestTimeoutMs,
-    },
+    limits: liveLimits(rt),
     isDraining: () => rt.draining,
   });
   registerHealthRoutes(server, {
@@ -60,12 +57,24 @@ export function buildHttp(rt: Runtime, deps: HttpDeps): HttpServer {
   });
   registerRunRoutes(server, { runs: deps.runs });
   if (cfg.mcpServer.enabled) {
-    registerMcpRoute(server, createMcpHandler(deps.runs), {
-      maxRequestBytes: rt.config.limits.maxRequestBytes,
-      requestTimeoutMs: rt.config.limits.requestTimeoutMs,
-    });
+    registerMcpRoute(server, createMcpHandler(deps.runs), liveLimits(rt));
   }
   return server;
+}
+
+/** Limits read from the current config on every access, so a hot reload takes effect on the next request. */
+function liveLimits(rt: Runtime): {
+  readonly maxRequestBytes: number;
+  readonly requestTimeoutMs: number;
+} {
+  return {
+    get maxRequestBytes() {
+      return rt.config.limits.maxRequestBytes;
+    },
+    get requestTimeoutMs() {
+      return rt.config.limits.requestTimeoutMs;
+    },
+  };
 }
 
 /**

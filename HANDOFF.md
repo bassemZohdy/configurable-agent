@@ -98,7 +98,6 @@ The original brief is not in the repo (only quotes in the ADRs), so the line-by-
 
 ## Known gaps to decide on
 
-- HTTP `limits.maxRequestBytes` and `limits.requestTimeoutMs` are read at server construction, so they are not hot-reloadable even though `limits` is listed as reloadable. Either make the server read them live or document the exception.
 - The OTLP log level is fixed at startup; a `logLevel` reload changes stdout only.
 - `active()` and `limits.maxConcurrentRuns` are per process, not per cluster.
 - A crash between a tool's side effect and the write of its result can repeat that one call (ADR 0004). MCP servers receive the idempotency key in `_meta` and can deduplicate.

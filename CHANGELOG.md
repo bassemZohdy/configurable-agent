@@ -4,6 +4,10 @@ All notable changes are recorded here. Versions follow semantic versioning.
 
 ## [Unreleased]
 
+### Fixed
+- `limits.maxRequestBytes` and `limits.requestTimeoutMs` now take effect on the next request after a
+  hot reload, for the whole HTTP server and the MCP endpoint. They were fixed at startup.
+
 ### Changed (CA-2: the LLM is always an external API, see ADR 0008)
 - `llm.primary` is required to start the service. Without an endpoint the service exits with
   code 2 and names `LLM_API_BASE_URL`, `LLM_MODEL` and `LLM_API_KEY`. Admin commands do not

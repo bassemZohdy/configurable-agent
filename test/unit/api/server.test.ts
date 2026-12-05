@@ -485,3 +485,41 @@ async function waitFor(predicate: () => boolean): Promise<void> {
     await delay(10);
   }
 }
+
+describe("live limits", () => {
+  it("applies a changed maxRequestBytes and requestTimeoutMs without a restart", async () => {
+    const live = { maxRequestBytes: 1024, requestTimeoutMs: 2000 };
+    logger = createCapturingLogger();
+    server = createHttpServer({
+      logger,
+      auth: { disabled: true },
+      limits: {
+        get maxRequestBytes() {
+          return live.maxRequestBytes;
+        },
+        get requestTimeoutMs() {
+          return live.requestTimeoutMs;
+        },
+      },
+    });
+    server.route("POST", "/echo", async ({ body }) => ({ status: 200, body: { body } }));
+    server.route("GET", "/slow", async ({ signal }) => {
+      await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
+      return { status: 200, body: {} };
+    });
+    const { port } = await server.listen(0, "127.0.0.1");
+    const url = `http://127.0.0.1:${port}`;
+    const post = (): Promise<Response> =>
+      fetch(`${url}/echo`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ big: "x".repeat(200) }),
+      });
+
+    expect((await post()).status).toBe(200);
+    live.maxRequestBytes = 50;
+    expect((await post()).status).toBe(413);
+    live.requestTimeoutMs = 50;
+    expect((await fetch(`${url}/slow`)).status).toBe(504);
+  });
+});
