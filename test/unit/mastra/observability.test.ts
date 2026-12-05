@@ -86,6 +86,22 @@ describe("buildTraceObservability", () => {
 });
 
 describe("ContentRedactor", () => {
+  it("masks credentialed URLs in the error message and drops error details and stack", () => {
+    const span = {
+      errorInfo: {
+        message: "connect failed: postgres://user:hunter2@db:5432/x",
+        id: "E1",
+        details: { stack: "at secret hunter2", body: "payload" },
+      },
+    };
+    const out = new ContentRedactor().process(span as never) as unknown as {
+      errorInfo: Record<string, unknown>;
+    };
+    expect(JSON.stringify(out.errorInfo)).not.toContain("hunter2");
+    expect(out.errorInfo.details).toBeUndefined();
+    expect(out.errorInfo.id).toBe("E1");
+  });
+
   it("drops input and output payloads from a span", () => {
     const span = { name: "s", input: { a: 1 }, output: "answer" } as Record<string, unknown>;
     const out = new ContentRedactor().process(span as never) as unknown as Record<string, unknown>;

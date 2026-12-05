@@ -46,8 +46,8 @@ export class ContentRedactor implements SpanOutputProcessor {
   }
 
   /**
-   * Drops `input` and `output` from the span and masks URLs in its attribute and metadata
-   * strings. The span is changed in place.
+   * Drops `input` and `output` from the span, masks URLs in its attribute, metadata and error
+   * message strings, and drops error details and stack. The span is changed in place.
    *
    * @param span the span about to be exported
    * @returns the same span instance
@@ -61,6 +61,11 @@ export class ContentRedactor implements SpanOutputProcessor {
       if (isRecord(value)) {
         record[field] = maskStrings(value);
       }
+    }
+    const error = record.errorInfo;
+    if (isRecord(error)) {
+      const { details: _details, stack: _stack, ...rest } = error;
+      record.errorInfo = maskStrings(rest);
     }
     return span;
   }
