@@ -9,6 +9,8 @@ All notable changes are recorded here. Versions follow semantic versioning.
   hot reload, for the whole HTTP server and the MCP endpoint. They were fixed at startup.
 - The URL source's redirect-loop check compares normalised URLs without the fragment, so a loop
   back to a start URL written without a path or differing by a fragment is reported as a loop.
+- A hot-reloaded `telemetry.logLevel` now also changes the level of records exported over OTLP.
+  It used to change stdout only.
 
 ### Changed (CA-2: the LLM is always an external API, see ADR 0008)
 - `llm.primary` is required to start the service. Without an endpoint the service exits with

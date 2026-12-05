@@ -99,7 +99,6 @@ The original brief is not in the repo (only quotes in the ADRs), so the line-by-
 
 ## Known gaps to decide on
 
-- The OTLP log level is fixed at startup; a `logLevel` reload changes stdout only.
 - `active()` and `limits.maxConcurrentRuns` are per process, not per cluster.
 - A crash between a tool's side effect and the write of its result can repeat that one call (ADR 0004). MCP servers receive the idempotency key in `_meta` and can deduplicate.
 - An explicit pause takes effect at the start of the next agent step, so a run with a single model call may finish before pausing.

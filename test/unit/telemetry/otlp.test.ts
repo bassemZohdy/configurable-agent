@@ -40,6 +40,41 @@ function fakeExporter(result: () => ExportResult): LogRecordExporter & { batches
   return exporter;
 }
 
+describe("withOtlpSink level changes", () => {
+  it("setLevel changes what the sink exports, including for existing children", async () => {
+    const status = new StatusRegistry();
+    status.set("telemetry", { desired: "otlp", active: "otlp", state: "ok", reasons: [] });
+    const exported: string[] = [];
+    const exporter = fakeExporter(() => ({ code: 0 }));
+    const originalExport = exporter.export.bind(exporter);
+    exporter.export = (logs, cb) => {
+      for (const log of logs) exported.push(String(log.body));
+      originalExport(logs, cb);
+    };
+    const sink = new OtlpLogSink({
+      endpoint: "http://collector.test:4318",
+      serviceName: "svc",
+      level: "warn",
+      status,
+      exporter,
+      flushTimeoutMs: 1000,
+    });
+    const { logger } = baseLogger();
+    const wrapped = withOtlpSink(logger, sink, "warn");
+    const child = wrapped.child({ component: "x" });
+
+    child.info("before");
+    wrapped.setLevel("debug");
+    child.info("after");
+    wrapped.setLevel("error");
+    child.warn("quiet again");
+    await sink.flush();
+
+    expect(exported).toEqual(["after"]);
+    await sink.shutdown();
+  });
+});
+
 describe("checkOtlpReachable", () => {
   let server: Server;
   let url: string;

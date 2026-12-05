@@ -98,7 +98,7 @@ export interface OtlpLogSinkOptions {
 export class OtlpLogSink {
   private readonly provider: LoggerProvider;
   private readonly otelLogger: ReturnType<LoggerProvider["getLogger"]>;
-  private readonly level: LogLevel;
+  private level: LogLevel;
   private readonly status: StatusRegistry;
   private readonly flushTimeoutMs: number;
 
@@ -128,6 +128,15 @@ export class OtlpLogSink {
       ],
     });
     this.otelLogger = this.provider.getLogger("configurable-agent");
+  }
+
+  /**
+   * Changes the minimum level exported. Applies to records emitted after the call.
+   *
+   * @param level the new minimum level
+   */
+  setLevel(level: LogLevel): void {
+    this.level = level;
   }
 
   /**
@@ -242,7 +251,10 @@ export function withOtlpSink(base: Logger, sink: OtlpLogSink, level: LogLevel): 
     warn: forward("warn"),
     error: forward("error"),
     child: (fields) => withOtlpSink(base.child(fields), sink, level),
-    setLevel: (next) => base.setLevel(next),
+    setLevel: (next) => {
+      base.setLevel(next);
+      sink.setLevel(next);
+    },
   };
 }
 
