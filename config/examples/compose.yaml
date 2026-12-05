@@ -1,4 +1,4 @@
-# compose flavor: slim image plus Postgres with pgvector (see docker/compose.yaml).
+# Compose stack: service image plus Postgres with pgvector (see docker/compose.yaml).
 # DATABASE_URL arrives through the environment (DATABASE_URL_FILE), so state and vectors
 # both use Postgres; nothing about them needs to be written here.
 schemaVersion: 1

@@ -77,7 +77,7 @@ function fakeRuntime(
   return {
     generate,
     stream,
-    describe: () => ({ profile: "full", maxSteps: 4, tools: [], skills: 0 }),
+    describe: () => ({ maxSteps: 4, tools: [], skills: 0 }),
   };
 }
 
@@ -119,7 +119,7 @@ async function* hangAfterText(
  * @returns A minimal result.
  */
 function resultWith(finishReason: AgentResult["finishReason"]): AgentResult {
-  return { text: "partial", finishReason, toolCalls: [], profile: "full" };
+  return { text: "partial", finishReason, toolCalls: [] };
 }
 
 /**
@@ -170,7 +170,6 @@ describe("POST /v1/chat/completions, non-streamed", () => {
     const res = await post(simple);
 
     expect(res.status).toBe(200);
-    expect(res.headers.get("x-agent-profile")).toBe("full");
     const body = (await res.json()) as Json;
     expect(body).toEqual({
       id: expect.stringMatching(/^chatcmpl-[0-9a-f-]{36}$/),
@@ -186,16 +185,6 @@ describe("POST /v1/chat/completions, non-streamed", () => {
       ],
       usage: { prompt_tokens: 11, completion_tokens: 3, total_tokens: 14 },
     });
-  });
-
-  it("reports the reduced profile in the header", async () => {
-    const llm = new ScriptedLlm([{ text: "ok" }]);
-    llm.setProfile("reduced");
-    await start({ agent: runtimeFor(llm) });
-
-    const res = await post(simple);
-
-    expect(res.headers.get("x-agent-profile")).toBe("reduced");
   });
 
   it("echoes any requested model name as the agent name", async () => {

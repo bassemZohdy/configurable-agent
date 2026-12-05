@@ -1,16 +1,11 @@
 /**
  * LLM endpoints dropping and returning at runtime, as seen by a running service process: failover
- * to a secondary, degradation to the local SLM with a reduced profile and supervised restart, and
- * a 503 with `Retry-After` when every endpoint is down.
+ * from the primary to the secondary and back, and a 503 with `Retry-After` when every endpoint is
+ * down.
  */
-import { chmodSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { type FakeOpenAi, startFakeOpenAi } from "../helpers/fake-openai.js";
 import {
-  freePort,
-  removeDir,
   type ServiceProcess,
   startService,
   stopAllServices,
@@ -19,8 +14,6 @@ import {
 
 /** Bearer token used for every request in this suite. */
 const TOKEN = "llm-suite-token";
-/** Fake llama server script, run through a wrapper so the service sees a plain binary. */
-const FAKE_LLAMA = fileURLToPath(new URL("../helpers/fake-llama-server.mjs", import.meta.url));
 
 /** Short retry, breaker and probe settings so the test windows are a few seconds. */
 const RESILIENCE = [
@@ -48,7 +41,6 @@ interface Cap {
 let primary: FakeOpenAi;
 let secondary: FakeOpenAi;
 let svc: ServiceProcess | undefined;
-const dirs: string[] = [];
 
 beforeAll(async () => {
   primary = await startFakeOpenAi();
@@ -59,6 +51,7 @@ beforeAll(async () => {
 
 afterEach(async () => {
   primary.setDown(false);
+  secondary.setDown(false);
   await svc?.stop("SIGKILL", 1000).catch(() => undefined);
   svc = undefined;
 });
@@ -67,7 +60,6 @@ afterAll(async () => {
   await stopAllServices();
   await primary.close();
   await secondary.close();
-  for (const dir of dirs) removeDir(dir);
 });
 
 /**
@@ -101,14 +93,14 @@ function chat(text: string, service: ServiceProcess): Promise<Response> {
  * Reads the capabilities document.
  *
  * @param service the running service
- * @returns the `llm` capability and the profile
+ * @returns the `llm` capability
  */
-async function llmCaps(service: ServiceProcess): Promise<{ llm: Cap; profile: string }> {
+async function llmCaps(service: ServiceProcess): Promise<{ llm: Cap }> {
   const res = await fetch(`${service.url}/capabilities`, {
     headers: { authorization: `Bearer ${TOKEN}` },
   });
-  const doc = (await res.json()) as { capabilities: { llm: Cap }; profile: string };
-  return { llm: doc.capabilities.llm, profile: doc.profile };
+  const doc = (await res.json()) as { capabilities: { llm: Cap } };
+  return { llm: doc.capabilities.llm };
 }
 
 /**
@@ -137,26 +129,12 @@ function chatCount(fake: FakeOpenAi): number {
   return fake.requests.filter((r) => r.path.endsWith("/chat/completions")).length;
 }
 
-/**
- * Writes an executable wrapper that runs the fake llama server with node.
- *
- * @param dir directory for the wrapper
- * @returns the wrapper path
- */
-function llamaWrapper(dir: string): string {
-  const path = join(dir, "llama-server");
-  writeFileSync(path, `#!/bin/sh\nexec node ${FAKE_LLAMA} "$@"\n`);
-  chmodSync(path, 0o755);
-  return path;
-}
-
 describe("failover to a secondary endpoint", () => {
   it("serves from the secondary, degrades, and returns to the primary", async () => {
     const service = await start(
       [
         "schemaVersion: 1",
         "llm:",
-        "  mode: api",
         "  primary:",
         `    baseUrl: ${primary.url}`,
         "    model: fake-chat",
@@ -194,67 +172,17 @@ describe("failover to a secondary endpoint", () => {
   });
 });
 
-describe("SLM as last resort", () => {
-  it("answers from the local model with a reduced profile, and restarts it after a kill", async () => {
-    const dir = tempDir("slm-");
-    dirs.push(dir);
-    const model = join(dir, "model.gguf");
-    writeFileSync(model, "not-a-real-model");
-    const port = await freePort();
-    const service = await start(
-      [
-        "schemaVersion: 1",
-        "llm:",
-        "  mode: auto",
-        "  primary:",
-        `    baseUrl: ${primary.url}`,
-        "    model: fake-chat",
-        "  slm:",
-        `    binaryPath: ${llamaWrapper(dir)}`,
-        `    modelPath: ${model}`,
-        `    port: ${port}`,
-        ...RESILIENCE,
-        `state:`,
-        `  dataDir: ${join(dir, "data")}`,
-        "",
-      ].join("\n"),
-    );
-    primary.setDown(true);
-    const res = await chat("hello", service);
-    expect(res.status).toBe(200);
-    expect(res.headers.get("x-agent-profile")).toBe("reduced");
-    expect(
-      ((await res.json()) as { choices: Array<{ message: { content: string } }> }).choices[0]
-        ?.message.content,
-    ).toMatch(/^slm: /);
-    const caps = await llmCaps(service);
-    expect(caps.profile).toBe("reduced");
-    expect(caps.llm.details).toMatchObject({ activeEndpoint: "slm" });
-
-    const pids = await childPids(service.pid);
-    expect(pids.length).toBeGreaterThan(0);
-    for (const pid of pids) process.kill(pid, "SIGKILL");
-    await eventually(async () => {
-      const current = await llmCaps(service);
-      const slm = current.llm.details?.slm as { restarts?: number } | undefined;
-      return (slm?.restarts ?? 0) >= 1;
-    }, "the SLM supervisor to restart the model");
-    await eventually(
-      async () => (await chat("again", service)).status === 200,
-      "chat after restart",
-    );
-  });
-});
-
 describe("every endpoint down", () => {
   it("returns 503 with Retry-After, reports not ready, and keeps the process up", async () => {
     const service = await start(
       [
         "schemaVersion: 1",
         "llm:",
-        "  mode: api",
         "  primary:",
         `    baseUrl: ${primary.url}`,
+        "    model: fake-chat",
+        "  secondary:",
+        `    baseUrl: ${secondary.url}`,
         "    model: fake-chat",
         ...RESILIENCE,
         `state:`,
@@ -263,6 +191,7 @@ describe("every endpoint down", () => {
       ].join("\n"),
     );
     primary.setDown(true);
+    secondary.setDown(true);
     const res = await chat("anyone?", service);
     expect(res.status).toBe(503);
     expect(res.headers.get("retry-after")).toBeTruthy();
@@ -283,21 +212,5 @@ function isAlive(pid: number): boolean {
     return true;
   } catch {
     return false;
-  }
-}
-
-/**
- * Finds the llama child processes of the service.
- *
- * @param parent the service pid
- * @returns child pids, possibly empty
- */
-async function childPids(parent: number): Promise<number[]> {
-  const { execFileSync } = await import("node:child_process");
-  try {
-    const out = execFileSync("pgrep", ["-P", String(parent)], { encoding: "utf8" });
-    return out.split("\n").filter(Boolean).map(Number);
-  } catch {
-    return [];
   }
 }

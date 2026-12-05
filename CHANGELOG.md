@@ -4,12 +4,36 @@ All notable changes are recorded here. Versions follow semantic versioning.
 
 ## [Unreleased]
 
+### Changed (CA-2: the LLM is always an external API, see ADR 0008)
+- `llm.primary` is required to start the service. Without an endpoint the service exits with
+  code 2 and names `LLM_API_BASE_URL`, `LLM_MODEL` and `LLM_API_KEY`. Admin commands do not
+  need one.
+- Failover is primary, then secondary. Both are API endpoints; there is no local fallback.
+- The image is a single target built with `docker buildx build -f docker/Dockerfile -t
+  configurable-agent:local .`. The llama.cpp build stage, the model download and the `slim` and
+  `slm` targets are removed. The image still bakes the local BGE-small embedder.
+- Compose uses the same image (`configurable-agent:local`).
+- Example configuration: `config/examples/slim.yaml` is renamed to `agent.yaml`.
+
+### Removed (CA-2)
+- Embedded local chat model: the `slm` supervisor, the bundled Qwen3 model and the `reduced`
+  profile, including its single-tool-call limit and two-step cap.
+- Settings: `LLM_MODE` and the `--llm-mode` flag, `SLM_MODEL_PATH`, `AGENT_FLAVOR`, and the
+  `llm.mode` and `llm.slm` keys of the config file. Config files that still set them are rejected
+  as unknown keys.
+- API fields: `flavor` and `profile` in `GET /capabilities`, `profile` in run views and the
+  `x-agent-profile` response header. `details.profile` and `details.slm` on the `llm` capability
+  are gone; `details.activeEndpoint` is `primary` or `secondary`.
+- `config/examples/slm.yaml`, `test/helpers/fake-llama-server.mjs` and the local-model test suites.
+- ADR 0002 (slim exits without an LLM) and ADR 0005 (llama-server built in the image), superseded by
+  ADR 0008.
+
 ### Added
 - Composition root (`src/lifecycle.ts`, `src/composition/`): `startService` starts the state,
   LLM, embeddings, vectors, RAG sources, skills, MCP tools, agent, runs and HTTP server in order;
   a failing step tears down what started, in reverse. `SIGTERM` drains and exits 0.
-- LLM plan (`src/core/manager.ts`): `api`, `slm` and `auto` modes resolved to primary, secondary
-  and local-model endpoints, with startup errors that name the setting.
+- LLM endpoints (`src/composition/llm.ts`): the primary and optional secondary OpenAI-compatible
+  endpoints are checked at startup, with errors that name the setting.
 - OTLP log export (`src/adapters/telemetry/otlp.ts`): reachability check at startup, logs kept on
   stdout, export failures degrade the `telemetry` capability without blocking requests.
 - `rag_search` agent tool (`src/adapters/rag/search-tool.ts`), registered when RAG sources exist;

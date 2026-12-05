@@ -1,4 +1,4 @@
-# slim flavor: no bundled chat model. An OpenAI-compatible API is required.
+# The LLM is an OpenAI-compatible API endpoint: the service has no chat model of its own.
 # Mount as /config/agent.yaml and set CONFIG_FILE=/config/agent.yaml.
 # Everything here can also be set with environment variables (see .env.example);
 # environment variables win over this file, and flags win over both.
@@ -13,12 +13,12 @@ auth:
   token: { env: AUTH_TOKEN }
 
 llm:
-  mode: api
   primary:
     baseUrl: https://api.example.com/v1
     model: example-large
     apiKey: { env: LLM_API_KEY }
-  # Optional second endpoint used when the primary fails.
+  # Optional second endpoint used when the primary fails. Point it at a self-hosted server
+  # (a self-hosted server such as vLLM) if you want a fallback that runs on your own hardware.
   secondary:
     baseUrl: https://backup.example.com/v1
     model: example-small

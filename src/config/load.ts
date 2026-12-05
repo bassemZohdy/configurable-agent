@@ -58,14 +58,12 @@ const ENV_BINDINGS: readonly EnvBinding[] = [
   { name: "PORT", path: "server.port", kind: "int" },
   { name: "AUTH_TOKEN", path: "auth.token", kind: "secret" },
   { name: "AUTH_DISABLED", path: "auth.disabled", kind: "bool" },
-  { name: "LLM_MODE", path: "llm.mode", kind: "text" },
   { name: "LLM_API_BASE_URL", path: "llm.primary.baseUrl", kind: "text" },
   { name: "LLM_API_KEY", path: "llm.primary.apiKey", kind: "secret" },
   { name: "LLM_MODEL", path: "llm.primary.model", kind: "text" },
   { name: "LLM_SECONDARY_BASE_URL", path: "llm.secondary.baseUrl", kind: "text" },
   { name: "LLM_SECONDARY_API_KEY", path: "llm.secondary.apiKey", kind: "secret" },
   { name: "LLM_SECONDARY_MODEL", path: "llm.secondary.model", kind: "text" },
-  { name: "SLM_MODEL_PATH", path: "llm.slm.modelPath", kind: "text" },
   { name: "EMBEDDINGS_API_BASE_URL", path: "embeddings.api.baseUrl", kind: "text" },
   { name: "EMBEDDINGS_API_KEY", path: "embeddings.api.apiKey", kind: "secret" },
   { name: "EMBEDDINGS_MODEL", path: "embeddings.api.model", kind: "text" },
@@ -95,7 +93,6 @@ const MISSING_HINTS: Record<string, string> = {
 const FLAG_OPTIONS = {
   config: { type: "string" },
   port: { type: "string" },
-  "llm-mode": { type: "string" },
   "log-level": { type: "string" },
 } as const;
 
@@ -143,7 +140,7 @@ function parseFlags(
   issues: string[],
 ): { configPath: string | undefined; layer: Layer } {
   const layer = emptyLayer();
-  let values: { config?: string; port?: string; "llm-mode"?: string; "log-level"?: string };
+  let values: { config?: string; port?: string; "log-level"?: string };
   try {
     ({ values } = parseArgs({
       args: [...argv],
@@ -160,9 +157,6 @@ function parseFlags(
     if (port !== undefined) {
       assign(layer, "server.port", port, { kind: "flag", note: "flag --port" });
     }
-  }
-  if (values["llm-mode"] !== undefined) {
-    assign(layer, "llm.mode", values["llm-mode"], { kind: "flag", note: "flag --llm-mode" });
   }
   if (values["log-level"] !== undefined) {
     assign(layer, "telemetry.logLevel", values["log-level"], {

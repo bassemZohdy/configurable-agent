@@ -42,7 +42,6 @@ describe("startService happy path", () => {
     const caps = (await get("/capabilities")).body as {
       capabilities: Record<string, { desired: string; active: string; state: string }>;
       skills: { loaded: Array<{ name: string }>; skipped: unknown[] };
-      profile: string;
     };
     expect(Object.keys(caps.capabilities).sort()).toEqual(
       [
@@ -61,7 +60,6 @@ describe("startService happy path", () => {
     }
     expect(caps.capabilities.llm?.active).toBe("primary");
     expect(caps.skills.loaded.map((s) => s.name)).toEqual(["greeter"]);
-    expect(caps.profile).toBe("full");
 
     const chat = await fetch(`http://127.0.0.1:${portOf()}/v1/chat/completions`, {
       method: "POST",
@@ -116,11 +114,12 @@ describe("startService startup failures", () => {
     return error as E;
   }
 
-  it("rejects an invalid configuration with ConfigError", async () => {
-    const error = await rejects(h.start({ LLM_MODE: "nonsense" }), ConfigError);
-    expect((error as ConfigError).issues.join("\n")).toMatch(
-      /llm\.mode|LLM_MODE|nonsense|expected/,
+  it("rejects a service with no LLM endpoint configured, before any capability starts", async () => {
+    const error = await rejects(
+      h.start({ LLM_API_BASE_URL: undefined, LLM_MODEL: undefined }),
+      ConfigError,
     );
+    expect((error as ConfigError).issues.join("\n")).toMatch(/llm\.primary.*LLM_API_BASE_URL/);
   });
 
   it("rejects an unreachable primary LLM with StartupError naming llm and the setting", async () => {
@@ -156,28 +155,6 @@ describe("startService startup failures", () => {
     );
     const error = await rejects(h.start(), StartupError);
     expect(error.port).toBe("tools");
-  });
-
-  it("rejects mode slm when the local model is not installed", async () => {
-    const error = await rejects(
-      h.start({ LLM_MODE: "slm", SLM_MODEL_PATH: "/definitely/missing.gguf" }),
-      StartupError,
-    );
-    expect(error.port).toBe("llm");
-    expect(error.message).toMatch(/slm image flavor/);
-  });
-
-  it("rejects auto with no API and no local model", async () => {
-    const error = await rejects(
-      h.start({
-        LLM_MODE: "auto",
-        LLM_API_BASE_URL: undefined,
-        LLM_MODEL: undefined,
-        SLM_MODEL_PATH: "/definitely/missing.gguf",
-      }),
-      StartupError,
-    );
-    expect(error.port).toBe("llm");
   });
 
   it("rejects an unreachable OTLP endpoint", async () => {

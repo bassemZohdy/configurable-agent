@@ -53,7 +53,6 @@ describe("createAgentRuntime.stream", () => {
     if (last?.type === "finish") {
       expect(last.result.text).toBe("streamed answer");
       expect(last.result.finishReason).toBe("stop");
-      expect(last.result.profile).toBe("full");
     }
   });
 

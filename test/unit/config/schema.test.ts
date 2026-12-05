@@ -1,14 +1,17 @@
 import { describe, expect, it } from "vitest";
 import {
+  ConfigError,
   ConfigSchema,
   configJsonSchema,
   diffConfig,
   LIVE_RELOADABLE_KEYS,
   loadConfig,
+  requireLlmPrimary,
 } from "../../../src/config/index.js";
 import { fakeReadFile } from "./helpers.js";
 
-const minimal = { schemaVersion: 1, auth: { disabled: true } };
+const PRIMARY = { baseUrl: "https://p.test/v1", model: "m" };
+const minimal = { schemaVersion: 1, auth: { disabled: true }, llm: { primary: PRIMARY } };
 
 describe("ConfigSchema defaults", () => {
   it("applies every documented default when only auth is given", () => {
@@ -16,14 +19,8 @@ describe("ConfigSchema defaults", () => {
     expect(parsed.server.port).toBe(8080);
     expect(parsed.agent.name).toBe("agent");
     expect(parsed.agent.instructions.length).toBeGreaterThan(0);
-    expect(parsed.llm.mode).toBe("auto");
-    expect(parsed.llm.primary).toBeUndefined();
-    expect(parsed.llm.slm).toEqual({
-      modelPath: "/models/model.gguf",
-      binaryPath: "/usr/local/bin/llama-server",
-      port: 8081,
-      contextSize: 4096,
-    });
+    expect(parsed.llm.primary).toEqual(PRIMARY);
+    expect(parsed.llm.secondary).toBeUndefined();
     expect(parsed.llm.retry).toEqual({ maxAttempts: 3, baseDelayMs: 250, maxDelayMs: 4000 });
     expect(parsed.llm.breaker).toEqual({ failureThreshold: 5, openMs: 30000 });
     expect(parsed.llm.probe).toEqual({ intervalMs: 15000, healthyThreshold: 2 });
@@ -112,8 +109,20 @@ describe("ConfigSchema strictness and value checks", () => {
     expect(result.success).toBe(false);
   });
 
-  it("rejects an unknown llm.mode", () => {
-    expect(ConfigSchema.safeParse({ ...minimal, llm: { mode: "gpt" } }).success).toBe(false);
+  it("accepts a configuration without an LLM endpoint; starting the service rejects it", () => {
+    const parsed = ConfigSchema.parse({ schemaVersion: 1, auth: { disabled: true } });
+    expect(parsed.llm.primary).toBeUndefined();
+    expect(() => requireLlmPrimary(parsed)).toThrow(ConfigError);
+    expect(() => requireLlmPrimary(parsed)).toThrow(/llm\.primary.*LLM_API_BASE_URL/);
+  });
+
+  it("requireLlmPrimary passes when the primary endpoint is set", () => {
+    expect(() => requireLlmPrimary(ConfigSchema.parse(minimal))).not.toThrow();
+  });
+
+  it("rejects the removed llm.mode key", () => {
+    const result = ConfigSchema.safeParse({ ...minimal, llm: { ...minimal.llm, mode: "api" } });
+    expect(result.success).toBe(false);
   });
 
   it("rejects an unknown telemetry log level", () => {
@@ -141,7 +150,7 @@ describe("ConfigSchema strictness and value checks", () => {
 describe("endpoint baseUrl credentials", () => {
   const withUrl = (baseUrl: string) => ({
     ...minimal,
-    llm: { mode: "api", primary: { baseUrl, model: "m", apiKey: "k" } },
+    llm: { primary: { baseUrl, model: "m", apiKey: "k" } },
   });
 
   it("rejects userinfo in llm.primary.baseUrl and names apiKey as the fix", () => {
@@ -155,7 +164,6 @@ describe("endpoint baseUrl credentials", () => {
     const result = ConfigSchema.safeParse({
       ...minimal,
       llm: {
-        mode: "api",
         primary: { baseUrl: "https://a.test/v1", model: "m" },
         secondary: { baseUrl: "https://tok@b.test/v1", model: "m" },
       },
@@ -294,10 +302,10 @@ describe("diffConfig", () => {
     const next = base();
     next.server.port = 9090;
     next.telemetry.serviceName = "other";
-    next.llm.mode = "slm";
+    next.llm.probe.intervalMs = 999;
     const diff = diffConfig(base(), next);
     expect(diff.structural).toEqual(
-      expect.arrayContaining(["server.port", "telemetry.serviceName", "llm.mode"]),
+      expect.arrayContaining(["server.port", "telemetry.serviceName", "llm.probe.intervalMs"]),
     );
     expect(diff.structural).toHaveLength(3);
   });

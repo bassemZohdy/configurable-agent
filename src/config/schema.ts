@@ -4,7 +4,7 @@ import { hasUserinfo } from "../core/mask.js";
 /** The only configuration schema version this build understands. */
 export const SCHEMA_VERSION = 1;
 
-/** Default directory for the local embedding model files (the slm and slim images warm it here). */
+/** Default directory for the local embedding model files (the image warms it here). */
 export const DEFAULT_EMBEDDINGS_CACHE_DIR = "/opt/fastembed";
 
 /** Default agent instructions used when `agent.instructions` is not set. */
@@ -26,6 +26,21 @@ export class ConfigError extends Error {
     super(`Invalid configuration:\n${issues.map((issue) => `  - ${issue}`).join("\n")}`);
     this.name = "ConfigError";
     this.issues = issues;
+  }
+}
+
+/**
+ * Checks that an LLM primary endpoint is configured. Only starting the service needs it: the
+ * admin commands (migrate, ingest, config) never call a model, so they do not require it.
+ *
+ * @param config resolved configuration
+ * @throws ConfigError naming the settings to set when `llm.primary` is missing
+ */
+export function requireLlmPrimary(config: Pick<Config, "llm">): void {
+  if (config.llm.primary === undefined) {
+    throw new ConfigError([
+      "llm.primary is not configured; set LLM_API_BASE_URL, LLM_MODEL and LLM_API_KEY, or llm.primary",
+    ]);
   }
 }
 
@@ -133,18 +148,8 @@ export function buildConfigSchema<S extends z.ZodType>(secret: S) {
 
   const llm = z
     .strictObject({
-      mode: z.enum(["api", "slm", "auto"]).default("auto"),
       primary: endpoint.optional(),
       secondary: endpoint.optional(),
-      slm: z
-        .strictObject({
-          modelPath: NON_EMPTY.default("/models/model.gguf"),
-          binaryPath: NON_EMPTY.default("/usr/local/bin/llama-server"),
-          port: PORT.default(8081),
-          contextSize: POSITIVE.default(4096),
-          threads: POSITIVE.optional(),
-        })
-        .prefault({}),
       retry: z
         .strictObject({
           maxAttempts: POSITIVE.default(3),
@@ -167,14 +172,6 @@ export function buildConfigSchema<S extends z.ZodType>(secret: S) {
       requestTimeoutMs: POSITIVE.default(60000),
     })
     .superRefine((value, ctx) => {
-      if (value.mode === "api" && value.primary === undefined) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["primary"],
-          message:
-            "llm.mode is 'api' but llm.primary is not configured (set LLM_API_BASE_URL, LLM_MODEL and LLM_API_KEY, or llm.primary)",
-        });
-      }
       if (value.secondary !== undefined && value.primary === undefined) {
         ctx.addIssue({
           code: "custom",

@@ -35,7 +35,6 @@ export class ScriptedLlm implements LlmProvider {
   /** Requests received, in order. */
   readonly requests: ChatRequest[] = [];
   private current: string;
-  private profileValue: "full" | "reduced" = "full";
 
   /**
    * @param replies Replies handed out in order; the last one repeats once the list is exhausted.
@@ -59,19 +58,6 @@ export class ScriptedLlm implements LlmProvider {
    */
   setModel(name: string): void {
     this.current = name;
-  }
-
-  /**
-   * Sets the profile reported to the runtime.
-   * @param p Profile name.
-   */
-  setProfile(p: "full" | "reduced"): void {
-    this.profileValue = p;
-  }
-
-  /** @returns The active profile. */
-  profile(): "full" | "reduced" {
-    return this.profileValue;
   }
 
   /**

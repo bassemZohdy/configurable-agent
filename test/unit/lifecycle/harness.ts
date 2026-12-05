@@ -120,7 +120,6 @@ export async function makeHarness(): Promise<Harness> {
       withoutUndefined({
         AUTH_DISABLED: "true",
         CONFIG_FILE: configPath,
-        LLM_MODE: "api",
         LLM_API_BASE_URL: llm.url,
         LLM_MODEL: "fake-chat",
         ...extra,
