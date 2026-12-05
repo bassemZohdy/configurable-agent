@@ -26,4 +26,9 @@ Task CA-2: the LLM is always an external OpenAI-compatible API (ADR 0008). Branc
 - [x] Docker: one image target, no inference-server or model stages; compose and examples updated (1h)
 - [x] Failure tests: local-model scenario removed; failover and all-down scenarios kept (0.5h)
 - [x] Docs: README, CHANGELOG, HANDOFF, `.env.example`, skills, config schema regenerated (1h)
-- [ ] Verify: lint, typecheck, unit, build, integration, failure and recovery suites, image build (see HANDOFF)
+- [x] Verify: lint, typecheck, unit, build, integration, failure and recovery suites, image build (see HANDOFF)
+
+Still open (see HANDOFF, "What is not finished"):
+
+- [ ] Compose smoke test: `up --build`, then `migrate`, `ingest`, `reindex` as one-off commands
+- [ ] Final check against the original brief, line by line, with evidence per requirement

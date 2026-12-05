@@ -38,11 +38,16 @@ docker buildx build -f docker/Dockerfile -t configurable-agent:local .
 
 ## What is not finished
 
-1. **Verify CA-2.** Run the gate in the order given in the TODO and record the output: `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`, `npx vitest run --project integration test/failure test/recovery`, and the image build above (it must work without `--target`).
-2. **Multi-arch:** `docker buildx build --platform linux/amd64,linux/arm64 -f docker/Dockerfile .`.
-3. **Compose:** `docker compose -f docker/compose.yaml up --build`, then run `migrate`, `ingest` and `reindex` as one-off commands.
-4. **CI:** `.github/workflows/ci.yml` runs lint, typecheck, unit tests, build and integration tests. Add an image build job (both architectures). It has never run; watch the first run.
-5. **Final check** against the original brief, line by line, citing a test or command output for each requirement.
+Verified on 2026-12-05 at commit `aa33c19` (CA-2 and CA-4 merged):
+
+- Local: `npm run lint`, `npm run typecheck`, `npm test` (881 passed, 1 skipped), `npm run build`, `npm run test:integration` (9 files, 73 tests: conformance, failure, recovery). All exit 0.
+- CI run 47480211561 (manual trigger on `main`): the `test` job (lint, typecheck, unit with coverage, build, integration) and the `image` job (default target, `linux/amd64` and `linux/arm64`) both passed. So CI and multi-arch are done.
+- The image was not built locally: the session's network does not allow `deb.debian.org` (runtime apt step) or `huggingface.co` (baked embedder). Docker Hub also rate-limited anonymous pulls; `mirror.gcr.io` worked for `pgvector/pgvector:pg17`.
+
+Remaining:
+
+1. **Compose:** `docker compose -f docker/compose.yaml up --build`, then run `migrate`, `ingest` and `reindex` as one-off commands. Needs a machine that can build the image.
+2. **Final check** against the original brief, line by line, citing a test or command output for each requirement.
 
 ## Rules the tests must prove
 
