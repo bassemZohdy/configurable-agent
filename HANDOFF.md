@@ -46,7 +46,8 @@ Verified on 2026-12-05 at commit `aa33c19` (CA-2 and CA-4 merged):
 
 Remaining:
 
-1. **Compose:** `docker compose -f docker/compose.yaml up --build`, then run `migrate`, `ingest` and `reindex` as one-off commands. Needs a machine that can build the image.
+1. **Compose, the image part:** `docker compose -f docker/compose.yaml up --build`, then run `migrate`, `ingest` and `reindex` as one-off commands. Needs a machine that can build the image.
+   Checked without the image on 2026-12-05: `docker compose config` accepts the file and refuses to start without `AUTH_TOKEN`; the Compose `postgres` service starts healthy; `migrate` (run twice) against it exits 0 at schema version 2 and creates no SQLite file. `ingest` and `reindex` exited 1 with the expected `startup failed: embeddings` line because this session could not download the embedding model (the image bakes it in). The agent service itself, its read-only filesystem and dropped capabilities were not run.
 2. **Final check** against the original brief, line by line, citing a test or command output for each requirement.
 
 ## Evidence for the rules below (integration suites, all passing on 2026-12-05)
