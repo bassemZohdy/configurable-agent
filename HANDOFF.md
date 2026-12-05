@@ -91,7 +91,7 @@ The brief itself is not available. On 2026-12-05 the owner chose to treat the re
 | Vectors in the same database by default | Met on Postgres (pgvector); on libSQL vectors are in `vectors.db` beside `agent.db` (ADR 0007) | `test/conformance/vectors.test.ts` on libSQL and pgvector |
 | The rules in the section below | Met | table above, all integration suites passing |
 
-Not verified here: OTLP export against a vendor collector. `test/failure/otlp-export.test.ts` runs the built service against a local HTTP receiver (it checks paths and that no secret or prompt text is present, but does not decode the protobuf).
+OTLP against a real OpenTelemetry Collector (v0.166.0, debug exporter, run 2026-12-05): the built service exported 9 log records and one trace of 4 spans (`invoke_workflow agent-run` with the `prepare`, `respond` and `finish` steps) under `service.name: configurable-agent`, exited 0 after the flush, and the collector output contained no token, API key or prompt text. Other vendors' collectors were not tried. `test/failure/otlp-export.test.ts` repeats the secret check against a local HTTP receiver on every run.
 
 ## Rules the tests must prove
 
