@@ -5,8 +5,8 @@ Read this first, then `README.md` (what the service does) and `docs/adr/` (decis
 ## Where things are
 
 - Repo: https://github.com/bassemZohdy/configurable-agent
-- CA-1 (`feature/CA-1-configurable-agent`) is merged into `develop`.
-- CA-2 (`feature/CA-2-remove-embedded-llm`) removes the embedded local model. Decision: the LLM is always an OpenAI-compatible API endpoint given in configuration (ADR 0008). Nothing is committed yet on that branch.
+- CA-1 (service), CA-2 (the LLM is always an external OpenAI-compatible API, ADR 0008), CA-3 (image checks and the CI image job) and CA-4 (manual CI trigger) are merged into `main` and `develop`.
+- CA-5 (follow-up to CA-2, merged through PR #1): hot-reloadable HTTP limits, redirect-loop detection on normalised URLs, OTLP log level reload, process-level MCP and OTLP tests, and the verification recorded below.
 - Workflow: feature branch from `develop`, tests first, commit messages reference the task ID, merge into `develop` when everything is verified. Do not commit to `main` or `develop` directly.
 - Toolchain: Node 22.13 or newer (Node 24 in the image), npm, TypeScript 6, Vitest 5, Biome. All dependencies are pinned exactly (`.npmrc` has `save-exact=true`). Ask the owner before adding any dependency.
 
@@ -136,4 +136,4 @@ OTLP against a real OpenTelemetry Collector (v0.166.0, debug exporter, run 2026-
 - The LLM is always an external OpenAI-compatible API; the image has no chat model and no inference server (ADR 0008).
 - RAG sources are `folder` and `url`; object storage is mounted onto a folder (ADR 0001).
 - The image bakes the small local embedder (BGE-small, 384 dimensions).
-- Push to GitHub only when the owner asks.
+- Push to GitHub only when the owner asks. (Branches `main` and `develop` were synchronised on 2026-12-06 at the owner's request.)

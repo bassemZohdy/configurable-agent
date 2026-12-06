@@ -99,6 +99,29 @@ describe("ConfigWatcher", () => {
   });
 });
 
+describe("ConfigWatcher baseline", () => {
+  it("sees a change made immediately after start()", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "reload-race-"));
+    try {
+      let missed = 0;
+      for (let i = 0; i < 20; i++) {
+        const file = join(dir, `agent-${i}.yaml`);
+        writeFileSync(file, "schemaVersion: 1\n");
+        let calls = 0;
+        const watcher = new ConfigWatcher({ path: file, intervalMs: 20, onChange: () => calls++ });
+        watcher.start();
+        writeFileSync(file, "schemaVersion: 1\n# changed right after start, and longer\n");
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        watcher.stop();
+        if (calls === 0) missed++;
+      }
+      expect(missed).toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 /** Polls until the predicate holds or the test times out. */
 async function waitFor(predicate: () => boolean): Promise<void> {
   const deadline = Date.now() + 3000;

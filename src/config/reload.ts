@@ -2,7 +2,7 @@
  * Hot-reload decisions and the config file watcher. The decision is pure: the caller loads the
  * candidate, asks {@link decideReload}, and performs the side effects itself.
  */
-import { unwatchFile, watchFile } from "node:fs";
+import { statSync } from "node:fs";
 import { type Config, diffConfig } from "./schema.js";
 
 /** What to do with a candidate configuration that loaded successfully. */
@@ -58,35 +58,50 @@ export interface ConfigWatcherOptions {
 export const DEFAULT_WATCH_INTERVAL_MS = 2000;
 
 /**
- * Watches the configuration file by polling its stats. The watcher is not persistent, so it
- * never keeps the process alive on its own.
+ * Watches the configuration file by polling its stats. The baseline is read synchronously in
+ * {@link ConfigWatcher.start}, so a change made right after start is not missed. The timer is
+ * unreferenced, so the watcher never keeps the process alive on its own.
  */
 export class ConfigWatcher {
-  private running = false;
+  private timer: NodeJS.Timeout | undefined;
+  private last = "";
 
   /** @param opts path, interval and change callback */
   constructor(private readonly opts: ConfigWatcherOptions) {}
 
   /** Starts polling. Calling it again while running has no effect. */
   start(): void {
-    if (this.running) {
+    if (this.timer !== undefined) {
       return;
     }
-    this.running = true;
+    this.last = this.signature();
     const interval = this.opts.intervalMs ?? DEFAULT_WATCH_INTERVAL_MS;
-    watchFile(this.opts.path, { interval, persistent: false }, () => {
-      if (this.running) {
+    this.timer = setInterval(() => {
+      const now = this.signature();
+      if (now !== this.last) {
+        this.last = now;
         this.opts.onChange();
       }
-    });
+    }, interval);
+    this.timer.unref();
   }
 
   /** Stops polling. Safe to call more than once. */
   stop(): void {
-    if (!this.running) {
+    if (this.timer === undefined) {
       return;
     }
-    this.running = false;
-    unwatchFile(this.opts.path);
+    clearInterval(this.timer);
+    this.timer = undefined;
+  }
+
+  /** Identity of the file's current state: modification time, change time, size and inode. */
+  private signature(): string {
+    try {
+      const st = statSync(this.opts.path);
+      return `${st.mtimeMs}:${st.ctimeMs}:${st.size}:${st.ino}`;
+    } catch {
+      return "missing";
+    }
   }
 }
