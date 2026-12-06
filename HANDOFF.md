@@ -38,11 +38,60 @@ docker buildx build -f docker/Dockerfile -t configurable-agent:local .
 
 ## What is not finished
 
-1. **Verify CA-2.** Run the gate in the order given in the TODO and record the output: `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`, `npx vitest run --project integration test/failure test/recovery`, and the image build above (it must work without `--target`).
-2. **Multi-arch:** `docker buildx build --platform linux/amd64,linux/arm64 -f docker/Dockerfile .`.
-3. **Compose:** `docker compose -f docker/compose.yaml up --build`, then run `migrate`, `ingest` and `reindex` as one-off commands.
-4. **CI:** `.github/workflows/ci.yml` runs lint, typecheck, unit tests, build and integration tests. Add an image build job (both architectures). It has never run; watch the first run.
-5. **Final check** against the original brief, line by line, citing a test or command output for each requirement.
+Verified on 2026-12-05 at commit `aa33c19` (CA-2 and CA-4 merged):
+
+- Local: `npm run lint`, `npm run typecheck`, `npm test` (881 passed, 1 skipped), `npm run build`, `npm run test:integration` (9 files, 73 tests: conformance, failure, recovery). All exit 0.
+- CI run 47480211561 (manual trigger on `main`): the `test` job (lint, typecheck, unit with coverage, build, integration) and the `image` job (default target, `linux/amd64` and `linux/arm64`) both passed. So CI and multi-arch are done.
+- The image was not built locally: the session's network does not allow `deb.debian.org` (runtime apt step) or `huggingface.co` (baked embedder). Docker Hub also rate-limited anonymous pulls; `mirror.gcr.io` worked for `pgvector/pgvector:pg17`.
+
+Compose stack and image, verified on 2026-12-05 (amd64, built locally from the unmodified `docker/Dockerfile` without `--target`, 939 MB):
+
+- `docker compose up` starts Postgres and the agent service, both healthy, with the read-only root filesystem, `cap_drop: ALL` and `no-new-privileges`.
+- `/ready` returns 200; `/capabilities` reports `state: postgres`, `vectors: pgvector`, `embeddings: local:fastembed/bge-small-en-v1.5`, `llm: primary` and `skills: loaded(1)`, all `ok`; the baked embedder loads inside the image.
+- A chat completion returned the model's reply; `/capabilities` without the token returned 401.
+- `migrate`, `ingest` and `reindex` run as one-off `compose run` commands and exit 0 (`schemaVersion` 2; zero documents because the example config has no sources).
+- `docker compose stop agent` exits 0 with `shutdown complete`.
+- The first line of the embedder's start-up output shows an ONNX runtime warning (`Failed to persist telemetry device ID`) because the filesystem is read-only. It is harmless noise.
+- Not run locally: arm64 (CI builds it) and a real LLM (a minimal local OpenAI-compatible stub answered).
+- Building in this sandbox needed workarounds that are not in the repo: a base image with the proxy CA, `NODE_USE_ENV_PROXY=1`, apt over HTTPS, and build args for the proxy. The Dockerfile itself needed no change. The session environment `configurable-agent` allows `deb.debian.org`, `huggingface.co`, `us.aws.cdn.hf.co` and `cas-server.xethub.hf.co`; the last two are where the embedding model is actually served from.
+
+Remaining:
+
+1. Nothing blocks the CA-1 or CA-2 work. The original brief was not available, so the final check below is partial.
+
+## Evidence for the rules below (integration suites, all passing on 2026-12-05)
+
+The original brief is not in the repo (only quotes in the ADRs), so the line-by-line check against it is still open. This maps each rule below to the test that proves it.
+
+| Rule | Test |
+|---|---|
+| Invalid, conflicting or secret-bearing config exits 2 | `test/failure/config.test.ts`: unknown key, wrong schemaVersion, token with `AUTH_DISABLED`, no auth, literal secret |
+| No LLM endpoint exits 2 naming the settings | `config.test.ts`: "rejects a service start without an LLM endpoint" |
+| Admin commands run without an LLM | `test/failure/admin-commands.test.ts` |
+| Unreachable capability exits 1 | `config.test.ts`: LLM, `DATABASE_URL`, RAG folder, MCP command, OTLP endpoint |
+| Embedded defaults reported | `config.test.ts`: "starts with auth and a fake LLM, reports defaults" |
+| Failover, probe, return to primary; both down gives 503 with `Retry-After` | `test/failure/llm-endpoint.test.ts` |
+| Postgres down: `/ready` 503, no SQLite file, recovery | `postgres.test.ts`, `postgres-outage.test.ts` |
+| Corrupt `SKILL.md` skipped; scripts only for allowlisted skills | `test/failure/skills.test.ts` |
+| OTLP: logs and traces exported, flushed on `SIGTERM`, no secrets or prompt text | `test/failure/otlp-export.test.ts` (traces: `test/unit/lifecycle/traces.test.ts`) |
+| MCP endpoint serves the run tools and completes a run in the real service | `test/failure/mcp-endpoint.test.ts` (unit coverage in `test/unit/api/mcp-endpoint.test.ts`) |
+| Kill mid-run: same run completes, side effect once | `test/recovery/crash.test.ts`: SIGKILL case; waiting-for-input run survives restart |
+| `SIGTERM` drains or checkpoints, exits 0 | `crash.test.ts`: in-flight chat and long-run cases |
+| No secret in logs, errors or `/capabilities` | `config.test.ts`: literal secret, token and API key never printed; `postgres-outage.test.ts`: no password |
+
+## Final check against the brief (partial)
+
+The brief itself is not available. On 2026-12-05 the owner chose to treat the requirements the ADRs quote from it, plus the rules in this file, as the brief. Anything in the original brief that is not quoted in `docs/adr` or listed here was not checked.
+
+| Requirement attributed to the brief | Status | Evidence |
+|---|---|---|
+| RAG sources: folders, URLs, object storage | Met with a documented deviation: object storage is a mounted folder | ADR 0001; `test/unit/rag/folder.test.ts`, `url.test.ts`, `sources.test.ts` |
+| Idempotency keys on steps with side effects | Met; a crash between a side effect and its stored result can repeat one call (ADR 0004) | `test/unit/runs/idempotency.test.ts`, `idempotent-wrapper.test.ts`; SIGKILL case in `test/recovery/crash.test.ts` |
+| Ask before adding dependencies beyond Mastra, database drivers, MCP, OpenTelemetry and test tools | Met | `package.json` holds only those plus the approved `yaml`, `zod`, `@mastra/fastembed` and Biome; `@mastra/rag` is absent (ADR 0006) |
+| Vectors in the same database by default | Met on Postgres (pgvector); on libSQL vectors are in `vectors.db` beside `agent.db` (ADR 0007) | `test/conformance/vectors.test.ts` on libSQL and pgvector |
+| The rules in the section below | Met | table above, all integration suites passing |
+
+OTLP against a real OpenTelemetry Collector (v0.166.0, debug exporter, run 2026-12-05): the built service exported 9 log records and one trace of 4 spans (`invoke_workflow agent-run` with the `prepare`, `respond` and `finish` steps) under `service.name: configurable-agent`, exited 0 after the flush, and the collector output contained no token, API key or prompt text. Other vendors' collectors were not tried. `test/failure/otlp-export.test.ts` repeats the secret check against a local HTTP receiver on every run.
 
 ## Rules the tests must prove
 
@@ -75,13 +124,10 @@ docker buildx build -f docker/Dockerfile -t configurable-agent:local .
 
 ## Known gaps to decide on
 
-- HTTP `limits.maxRequestBytes` and `limits.requestTimeoutMs` are read at server construction, so they are not hot-reloadable even though `limits` is listed as reloadable. Either make the server read them live or document the exception.
-- The OTLP log level is fixed at startup; a `logLevel` reload changes stdout only.
+- Trace spans are exported for runs (`/v1/runs`, MCP `run_agent`) only. Chat completions call the agent directly, so they export logs but no spans. Decide whether chat should be traced too.
 - `active()` and `limits.maxConcurrentRuns` are per process, not per cluster.
 - A crash between a tool's side effect and the write of its result can repeat that one call (ADR 0004). MCP servers receive the idempotency key in `_meta` and can deduplicate.
 - An explicit pause takes effect at the start of the next agent step, so a run with a single model call may finish before pausing.
-- The MCP endpoint test lists tools and checks auth but does not execute a run through MCP.
-- The redirect-loop check in the URL source compares raw strings; the hop limit still bounds it.
 - There is no offline fallback for the LLM by design (ADR 0008). Whether to offer an optional, operator-run local secondary is a documentation question, not a code one.
 
 ## Decisions already made with the owner

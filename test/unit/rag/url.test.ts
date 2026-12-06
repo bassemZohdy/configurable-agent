@@ -315,6 +315,24 @@ describe("UrlSource", () => {
       );
     });
 
+    it("detects a loop back to the configured URL written without a path", async () => {
+      const { fetch, calls } = scriptedFetch([redirect("/"), redirect("/")]);
+      const source = new UrlSource({
+        id: "web",
+        url: "https://docs.example.com",
+        fetch,
+        maxRedirects: 1,
+      });
+      await expect(loadFirst(source)).rejects.toThrow(/redirect loop detected/);
+      expect(calls).toHaveLength(1);
+    });
+
+    it("detects a loop that differs only by a fragment", async () => {
+      const { fetch } = scriptedFetch([redirect("/guide#top"), redirect("/guide")]);
+      const source = new UrlSource({ id: "web", url: START, fetch, maxRedirects: 1 });
+      await expect(loadFirst(source)).rejects.toThrow(/redirect loop detected/);
+    });
+
     it("stops after the default of three redirects", async () => {
       const { fetch, calls } = scriptedFetch([
         redirect("/1"),

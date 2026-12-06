@@ -247,8 +247,7 @@ class ApiServer implements HttpServer {
   private readonly server: Server;
   private readonly logger: Logger;
   private readonly isDrainingProbe: () => boolean;
-  private readonly maxBytes: number;
-  private readonly timeoutMs: number;
+  private readonly limits: HttpServerOptions["limits"];
   private readonly authDigest: Buffer | undefined;
   private readonly active = new Map<ServerResponse, AbortController>();
   private readonly idleWaiters = new Set<() => void>();
@@ -262,8 +261,7 @@ class ApiServer implements HttpServer {
     }
     this.logger = opts.logger;
     this.isDrainingProbe = opts.isDraining ?? (() => false);
-    this.maxBytes = opts.limits.maxRequestBytes;
-    this.timeoutMs = opts.limits.requestTimeoutMs;
+    this.limits = opts.limits;
     this.authDigest = opts.auth.disabled ? undefined : sha256(opts.auth.token ?? "");
     this.server = createServer((req, res) => {
       this.handle(req, res).catch((err: unknown) => {
@@ -456,7 +454,7 @@ class ApiServer implements HttpServer {
         return;
       }
       sendJson(res, 504, errorBody(504, "request timed out", "gateway_timeout"));
-    }, this.timeoutMs);
+    }, this.limits.requestTimeoutMs);
   }
 
   /**
@@ -471,10 +469,11 @@ class ApiServer implements HttpServer {
       throw new HttpError(415, "Content-Type must be application/json", "unsupported_media_type");
     }
     const declared = Number(req.headers["content-length"]);
-    if (Number.isFinite(declared) && declared > this.maxBytes) {
-      throw tooLarge(this.maxBytes);
+    const maxBytes = this.limits.maxRequestBytes;
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      throw tooLarge(maxBytes);
     }
-    const text = await collectBody(req, this.maxBytes, signal);
+    const text = await collectBody(req, maxBytes, signal);
     if (text.length === 0) {
       return undefined;
     }
