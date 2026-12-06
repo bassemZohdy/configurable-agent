@@ -4,6 +4,10 @@ All notable changes are recorded here. Versions follow semantic versioning.
 
 ## [Unreleased]
 
+### Added
+- Chat completions now export trace spans when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Before, only runs did.
+- Trace spans no longer carry the agent's configured instructions or prompt attributes.
+
 ### Fixed
 - The config file watcher takes its baseline when it starts. An edit made right after startup used
   to be missed (it showed up as a flaky `reload.test.ts` on slow CI runners).

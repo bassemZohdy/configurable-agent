@@ -73,7 +73,7 @@ The original brief is not in the repo (only quotes in the ADRs), so the line-by-
 | Failover, probe, return to primary; both down gives 503 with `Retry-After` | `test/failure/llm-endpoint.test.ts` |
 | Postgres down: `/ready` 503, no SQLite file, recovery | `postgres.test.ts`, `postgres-outage.test.ts` |
 | Corrupt `SKILL.md` skipped; scripts only for allowlisted skills | `test/failure/skills.test.ts` |
-| OTLP: logs and traces exported, flushed on `SIGTERM`, no secrets or prompt text | `test/failure/otlp-export.test.ts` (traces: `test/unit/lifecycle/traces.test.ts`) |
+| OTLP: logs and traces (runs and chat) exported, flushed on `SIGTERM`, no secrets, prompt text or instructions | `test/failure/otlp-export.test.ts` (traces: `test/unit/lifecycle/traces.test.ts`) |
 | MCP endpoint serves the run tools and completes a run in the real service | `test/failure/mcp-endpoint.test.ts` (unit coverage in `test/unit/api/mcp-endpoint.test.ts`) |
 | Kill mid-run: same run completes, side effect once | `test/recovery/crash.test.ts`: SIGKILL case; waiting-for-input run survives restart |
 | `SIGTERM` drains or checkpoints, exits 0 | `crash.test.ts`: in-flight chat and long-run cases |
@@ -108,6 +108,8 @@ OTLP against a real OpenTelemetry Collector (v0.166.0, debug exporter, run 2026-
 
 ## Things that will trip you up
 
+- **Chat completions are traced through an internal Mastra call.** Each request builds a new `Agent`; when trace export is on, `createRunService` hands its `Mastra` instance to the agent runtime (`attachTracing`) and `startRun` calls the underscore-marked `agent.__registerMastra(mastra)`. It does not add the agent to the registry (`test/unit/mastra/agent.test.ts` checks that 30 requests leave zero registered agents), but it is not public API: re-run `test/unit/lifecycle/traces.test.ts` after every Mastra upgrade. Spans carry no prompt, answer, tool payload or agent instructions (`ContentRedactor` drops `input`, `output` and the `instructions` and `prompt` attributes).
+
 - **Mastra 1.87.0 specifics** (all verified in `test/spike/`, which is kept as executable documentation):
   - `PostgresStore.init()` does nothing when `disableInit: true`; the Postgres adapter therefore does not set it. The libSQL adapter does.
   - After a crash, a run is picked up only once its lease expires (15 s by default) and the interrupted step re-runs from its start. Suspended runs wait for `resume`.
@@ -124,8 +126,6 @@ OTLP against a real OpenTelemetry Collector (v0.166.0, debug exporter, run 2026-
 
 ## Known gaps to decide on
 
-- Trace spans are exported for runs (`/v1/runs`, MCP `run_agent`) only. Chat completions call the agent directly, so they export logs but no spans. Decide whether chat should be traced too.
-  Findings (2026-12-06, Mastra 1.87.0): trace export hangs off the `Mastra` instance that `createRunService` builds around the run workflow. The chat path builds a new `Agent` per request (`startRun` in `src/mastra/agent.ts`) and never registers it with any `Mastra`, so there is nothing for spans to attach to. Even run traces hold only the workflow and its three steps, with no agent or model spans. Options, none done: (a) register each request's agent with the shared instance through the underscore-marked `__registerMastra` (internal API, and each agent must be released again); (b) switch to one long-lived `Agent` with dynamic instructions, tools and model and per-request state in a request context (touches the core request path and every chat test); (c) start spans by hand with Mastra's tracing types. If chat tracing is wanted, (b) is the cleanest and the largest.
 - `active()` and `limits.maxConcurrentRuns` are per process, not per cluster.
 - A crash between a tool's side effect and the write of its result can repeat that one call (ADR 0004). MCP servers receive the idempotency key in `_meta` and can deduplicate.
 - An explicit pause takes effect at the start of the next agent step, so a run with a single model call may finish before pausing.

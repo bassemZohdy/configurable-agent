@@ -56,6 +56,27 @@ describe("trace export", () => {
     expect(bodies).not.toContain("PROMPT-SENTINEL-55");
   });
 
+  it("exports the spans of a chat completion, without its prompt or answer", async () => {
+    h.llm.script([{ text: "CHAT-ANSWER-SENTINEL-71" }]);
+    running = await h.start({ OTEL_EXPORTER_OTLP_ENDPOINT: endpoint });
+    const res = await fetch(`http://127.0.0.1:${running.port}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        model: "agent",
+        messages: [{ role: "user", content: "CHAT-PROMPT-SENTINEL-64" }],
+      }),
+    });
+    expect(res.status).toBe(200);
+    await running.shutdown("test");
+    running = undefined;
+    expect(paths).toContain("/v1/traces");
+    expect(bodies).not.toContain("CHAT-PROMPT-SENTINEL-64");
+    expect(bodies).not.toContain("CHAT-ANSWER-SENTINEL-71");
+    // The configured agent instructions are text like the prompt and are not exported either.
+    expect(bodies).not.toContain("Be brief.");
+  });
+
   it("exports nothing to /v1/traces when no endpoint is configured", async () => {
     h.llm.script([{ text: "plain" }]);
     running = await h.start();

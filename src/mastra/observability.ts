@@ -46,7 +46,7 @@ export class ContentRedactor implements SpanOutputProcessor {
   }
 
   /**
-   * Drops `input` and `output` from the span, masks URLs in its attribute, metadata and error
+   * Drops `input`, `output` and the agent `instructions` and `prompt` attributes from the span, masks URLs in its attribute, metadata and error
    * message strings, and drops error details and stack. The span is changed in place.
    *
    * @param span the span about to be exported
@@ -56,6 +56,12 @@ export class ContentRedactor implements SpanOutputProcessor {
     const record = span as unknown as Record<string, unknown>;
     delete record.input;
     delete record.output;
+    const attributes = record.attributes;
+    if (isRecord(attributes)) {
+      // The agent's instructions and prompt are text, like the payloads above, and are not exported.
+      delete attributes.instructions;
+      delete attributes.prompt;
+    }
     for (const field of ["attributes", "metadata"]) {
       const value = record[field];
       if (isRecord(value)) {

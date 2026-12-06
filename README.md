@@ -59,7 +59,7 @@ Each capability is a port in the core with one or more adapters behind it. Mastr
 | rag-sources | none (RAG idle) | `rag.sources[]` in the config file | `folder`, `url` | folders exist and are readable |
 | skills | `/skills` baked into the image | `SKILLS_DIRS`, `skills.registries[]` | folders, Git registries | folders exist; registries clone |
 | tools | none | `tools.mcp[]` in the config file | MCP servers (stdio or HTTP) | each server connects and lists its tools |
-| telemetry | JSON logs to stdout | `OTEL_EXPORTER_OTLP_ENDPOINT` | OTLP export of logs and, for runs, traces, in addition to stdout (prompts, tool payloads and credentials are never exported) | the endpoint is reachable |
+| telemetry | JSON logs to stdout | `OTEL_EXPORTER_OTLP_ENDPOINT` | OTLP export of logs and traces (runs and chat completions), in addition to stdout (prompts, answers, agent instructions, tool payloads and credentials are never exported) | the endpoint is reachable |
 
 Rules:
 
