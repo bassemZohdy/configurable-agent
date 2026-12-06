@@ -5,6 +5,8 @@ All notable changes are recorded here. Versions follow semantic versioning.
 ## [Unreleased]
 
 ### Fixed
+- The config file watcher takes its baseline when it starts. An edit made right after startup used
+  to be missed (it showed up as a flaky `reload.test.ts` on slow CI runners).
 - `limits.maxRequestBytes` and `limits.requestTimeoutMs` now take effect on the next request after a
   hot reload, for the whole HTTP server and the MCP endpoint. They were fixed at startup.
 - The URL source's redirect-loop check compares normalised URLs without the fragment, so a loop
