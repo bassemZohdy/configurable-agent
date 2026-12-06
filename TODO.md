@@ -32,3 +32,17 @@ Compose smoke test passed on 2026-12-05 (see HANDOFF). Open: the original brief 
 
 - [x] Compose smoke test: `up`, then `migrate`, `ingest`, `reindex` as one-off commands
 - [x] Final check against the brief, partial: the ADR quotes and HANDOFF rules stood in for it (see HANDOFF)
+
+Task CA-3 and CA-4 (merged): image checks and the CI image job (both architectures), manual CI trigger.
+
+- [x] CA-3 `docker/secrets` ignored; multi-arch image build job in CI
+- [x] CA-4 `workflow_dispatch` on CI
+
+Task CA-5: follow-up to CA-2, verified and merged through PR #1. Branch `claude/optimistic-dirac-qmzwl7`.
+
+- [x] HTTP request limits take effect after a hot reload (test first)
+- [x] Redirect-loop check on normalised URLs without the fragment (test first)
+- [x] A reloaded log level also changes OTLP export (test first)
+- [x] Process-level tests: MCP endpoint serves and completes a run; OTLP export with no secrets
+- [x] Image built from the unmodified Dockerfile; Compose stack up with `migrate`, `ingest`, `reindex`; OTLP checked against a real collector
+- [ ] Original brief check is partial (brief unavailable); real-LLM run and local arm64 run not done (see HANDOFF)
