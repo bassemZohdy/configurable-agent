@@ -125,6 +125,7 @@ OTLP against a real OpenTelemetry Collector (v0.166.0, debug exporter, run 2026-
 ## Known gaps to decide on
 
 - Trace spans are exported for runs (`/v1/runs`, MCP `run_agent`) only. Chat completions call the agent directly, so they export logs but no spans. Decide whether chat should be traced too.
+  Findings (2026-12-06, Mastra 1.87.0): trace export hangs off the `Mastra` instance that `createRunService` builds around the run workflow. The chat path builds a new `Agent` per request (`startRun` in `src/mastra/agent.ts`) and never registers it with any `Mastra`, so there is nothing for spans to attach to. Even run traces hold only the workflow and its three steps, with no agent or model spans. Options, none done: (a) register each request's agent with the shared instance through the underscore-marked `__registerMastra` (internal API, and each agent must be released again); (b) switch to one long-lived `Agent` with dynamic instructions, tools and model and per-request state in a request context (touches the core request path and every chat test); (c) start spans by hand with Mastra's tracing types. If chat tracing is wanted, (b) is the cleanest and the largest.
 - `active()` and `limits.maxConcurrentRuns` are per process, not per cluster.
 - A crash between a tool's side effect and the write of its result can repeat that one call (ADR 0004). MCP servers receive the idempotency key in `_meta` and can deduplicate.
 - An explicit pause takes effect at the start of the next agent step, so a run with a single model call may finish before pausing.
