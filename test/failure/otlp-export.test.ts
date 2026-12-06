@@ -70,7 +70,7 @@ describe("OTLP export from the running service", () => {
     });
     expect(chat.status).toBe(200);
 
-    // Spans come from runs; a chat completion calls the agent directly and produces logs only.
+    // Both the chat completion above and this run produce spans.
     const started = await fetch(`${svc.url}/v1/runs`, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${TOKEN}` },

@@ -6,6 +6,8 @@
  * Design: one Mastra `Agent` is built per request. That is cheap, and it keeps the per-request
  * step cap, the tool-call counter and the extra tools out of shared mutable state.
  */
+
+import type { Mastra } from "@mastra/core";
 import { Agent } from "@mastra/core/agent";
 import type { MessageListInput } from "@mastra/core/agent/message-list";
 import type { StandardSchemaWithJSON } from "@mastra/core/schema";
@@ -114,6 +116,12 @@ export interface AgentRuntime {
    */
   stream(input: AgentInput): AsyncIterable<AgentEvent>;
   /**
+   * Attaches the framework instance that owns trace export, so the agents built for later
+   * requests export their spans through it. Without it, requests are not traced.
+   * @param mastra Framework instance with observability configured.
+   */
+  attachTracing?(mastra: Mastra): void;
+  /**
    * Describes the current capabilities. Reads the getters now.
    * @returns Step cap, tool names and skill count.
    */
@@ -127,15 +135,19 @@ export interface AgentRuntime {
  */
 export function createAgentRuntime(opts: AgentRuntimeOptions): AgentRuntime {
   const model = createModelBridge(opts.llm);
+  let traced: Mastra | undefined;
   return {
+    attachTracing(mastra) {
+      traced = mastra;
+    },
     async generate(input) {
-      const run = startRun(opts, model, input);
+      const run = startRun(opts, model, input, traced);
       const out = await run.agent.generate(run.messages, run.options);
       // Read after the call: a failover during the request changes the endpoint that answered.
       return buildResult(run, out.text, out.finishReason, out.usage);
     },
     stream(input) {
-      return streamEvents(startRun(opts, model, input));
+      return streamEvents(startRun(opts, model, input, traced));
     },
     describe() {
       return {
@@ -163,7 +175,12 @@ interface Run {
  * @returns Everything one run needs.
  * @throws RangeError when the input has no messages.
  */
-function startRun(opts: AgentRuntimeOptions, model: LanguageModelV2, input: AgentInput): Run {
+function startRun(
+  opts: AgentRuntimeOptions,
+  model: LanguageModelV2,
+  input: AgentInput,
+  traced: Mastra | undefined,
+): Run {
   if (input.messages.length === 0) throw new RangeError("at least one message is required");
   const scope = new RequestScope(opts, input);
   const tools = [...opts.tools(), ...(input.extraTools ?? [])];
@@ -176,6 +193,9 @@ function startRun(opts: AgentRuntimeOptions, model: LanguageModelV2, input: Agen
     tools: toolRecord(tools, scope),
     ...(skills.length > 0 ? { skills } : {}),
   });
+  // Gives the per-request agent the shared observability. It is not added to the registry, so
+  // nothing accumulates per request.
+  if (traced !== undefined) agent.__registerMastra(traced);
   return {
     agent,
     // The shapes built by toModelMessage are the AI SDK message shapes Mastra accepts.

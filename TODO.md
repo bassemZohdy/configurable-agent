@@ -46,3 +46,14 @@ Task CA-5: follow-up to CA-2, verified and merged through PR #1. Branch `claude/
 - [x] Process-level tests: MCP endpoint serves and completes a run; OTLP export with no secrets
 - [x] Image built from the unmodified Dockerfile; Compose stack up with `migrate`, `ingest`, `reindex`; OTLP checked against a real collector
 - [ ] Original brief check is partial (brief unavailable); real-LLM run and local arm64 run not done (see HANDOFF)
+
+Task CA-6: trace chat completions (ADR 0009).
+
+- [x] Test first: a chat completion exports spans and no prompt, answer or instructions
+- [x] `attachTracing` on the agent runtime; per-request agents register with the shared Mastra instance
+- [x] Redactor drops the agent `instructions` and `prompt` attributes (they exported the configured instructions)
+- [x] Test: 30 requests leave zero registered agents
+- [x] Docs: ADR 0009, README telemetry section and ADR index, CHANGELOG, HANDOFF
+- [x] CI on the branch: test and image jobs green
+
+Still open and needing the owner (see HANDOFF): the original brief (check is partial), a real-LLM run (`LLM_API_KEY` and a model name), a local arm64 run (needs emulation permission).

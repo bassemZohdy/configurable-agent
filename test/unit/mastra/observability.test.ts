@@ -102,6 +102,23 @@ describe("ContentRedactor", () => {
     expect(out.errorInfo.id).toBe("E1");
   });
 
+  it("drops the agent instructions and prompt from span attributes but keeps the tool names", () => {
+    const span = {
+      attributes: {
+        instructions: "INSTRUCTIONS-SENTINEL internal policy",
+        prompt: "PROMPT-SENTINEL",
+        availableTools: ["rag_search"],
+        maxSteps: 5,
+      },
+    };
+    const out = new ContentRedactor().process(span as never) as unknown as {
+      attributes: Record<string, unknown>;
+    };
+    expect(JSON.stringify(out)).not.toContain("SENTINEL");
+    expect(out.attributes.availableTools).toEqual(["rag_search"]);
+    expect(out.attributes.maxSteps).toBe(5);
+  });
+
   it("drops input and output payloads from a span", () => {
     const span = { name: "s", input: { a: 1 }, output: "answer" } as Record<string, unknown>;
     const out = new ContentRedactor().process(span as never) as unknown as Record<string, unknown>;

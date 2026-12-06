@@ -468,6 +468,7 @@ export async function createRunService(deps: RunServiceDeps): Promise<RunService
     observability: deps.observability as ObservabilityEntrypoint | undefined,
   });
   await mastra.startWorkers();
+  if (deps.observability !== undefined) deps.agent.attachTracing?.(mastra);
   return new RunServiceImpl(deps, workflow, mastra, storage, aborts);
 }
 

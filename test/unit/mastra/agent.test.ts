@@ -1,6 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Mastra } from "@mastra/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { AgentTool, ToolContext } from "../../../src/core/ports.js";
 import { createAgentRuntime, type RunContext } from "../../../src/mastra/agent.js";
@@ -387,5 +388,18 @@ describe("createAgentRuntime: skills", () => {
     const runtime = createAgentRuntime(baseOptions(llm));
     await runtime.generate({ messages: [{ role: "user", content: "hi" }] });
     expect((llm.requests[0]?.tools ?? []).map((t) => t.name)).toEqual([]);
+  });
+});
+
+describe("createAgentRuntime: tracing attachment", () => {
+  it("does not accumulate agents on the shared framework instance across requests", async () => {
+    const llm = new ScriptedLlm(Array.from({ length: 30 }, () => ({ text: "ok" })));
+    const runtime = createAgentRuntime(baseOptions(llm));
+    const mastra = new Mastra({ logger: false });
+    runtime.attachTracing?.(mastra);
+    for (let i = 0; i < 30; i++) {
+      await runtime.generate({ messages: [{ role: "user", content: `request ${i}` }] });
+    }
+    expect(Object.keys(mastra.listAgents())).toHaveLength(0);
   });
 });
