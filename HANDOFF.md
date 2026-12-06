@@ -1,4 +1,4 @@
-# Handoff: configurable-agent (tasks CA-1 and CA-2)
+# Handoff: configurable-agent (tasks CA-1 to CA-6)
 
 Read this first, then `README.md` (what the service does) and `docs/adr/` (decisions).
 
@@ -6,7 +6,8 @@ Read this first, then `README.md` (what the service does) and `docs/adr/` (decis
 
 - Repo: https://github.com/bassemZohdy/configurable-agent
 - CA-1 (service), CA-2 (the LLM is always an external OpenAI-compatible API, ADR 0008), CA-3 (image checks and the CI image job) and CA-4 (manual CI trigger) are merged into `main` and `develop`.
-- CA-5 (follow-up to CA-2, merged through PR #1): hot-reloadable HTTP limits, redirect-loop detection on normalised URLs, OTLP log level reload, process-level MCP and OTLP tests, and the verification recorded below.
+- CA-6 (chat completions are traced, agent instructions are never exported; ADR 0009) is merged into `main` and `develop`.
+- CA-5 (follow-up to CA-2, merged through PRs #1 and #2): hot-reloadable HTTP limits, redirect-loop detection on normalised URLs, OTLP log level reload, process-level MCP and OTLP tests, and the verification recorded below.
 - Workflow: feature branch from `develop`, tests first, commit messages reference the task ID, merge into `develop` when everything is verified. Do not commit to `main` or `develop` directly.
 - Toolchain: Node 22.13 or newer (Node 24 in the image), npm, TypeScript 6, Vitest 5, Biome. All dependencies are pinned exactly (`.npmrc` has `save-exact=true`). Ask the owner before adding any dependency.
 
@@ -38,7 +39,7 @@ docker buildx build -f docker/Dockerfile -t configurable-agent:local .
 
 ## What is not finished
 
-Verified on 2026-12-05 at commit `aa33c19` (CA-2 and CA-4 merged):
+Verified on 2026-12-05 at commit `aa33c19` (CA-2 and CA-4 merged), and again on 2026-12-06 at the CA-6 merge (889 unit tests, 76 integration tests, CI test and image jobs green):
 
 - Local: `npm run lint`, `npm run typecheck`, `npm test` (881 passed, 1 skipped), `npm run build`, `npm run test:integration` (9 files, 73 tests: conformance, failure, recovery). All exit 0.
 - CI run 47480211561 (manual trigger on `main`): the `test` job (lint, typecheck, unit with coverage, build, integration) and the `image` job (default target, `linux/amd64` and `linux/arm64`) both passed. So CI and multi-arch are done.
@@ -57,7 +58,13 @@ Compose stack and image, verified on 2026-12-05 (amd64, built locally from the u
 
 Remaining:
 
-1. Nothing blocks the CA-1 or CA-2 work. The original brief was not available, so the final check below is partial.
+Open, and each needs the owner:
+
+1. **Original brief.** It was never available; the final check below uses the ADR quotes and the rules in this file. Send the brief and run the check line by line.
+2. **Real-LLM run.** Compose was exercised with a local OpenAI-compatible stub. A Claude API key can only be stored as an environment variable on the `configurable-agent` environment (`LLM_API_KEY`, plus a model name); other providers can use the secure credential form.
+3. **Local arm64 run.** CI builds `linux/arm64`; running it needs emulation registered with the kernel (a privileged command that was refused in the last session) or an arm64 machine.
+
+Everything else in CA-1 to CA-6 is done and verified.
 
 ## Evidence for the rules below (integration suites, all passing on 2026-12-05)
 
@@ -108,7 +115,7 @@ OTLP against a real OpenTelemetry Collector (v0.166.0, debug exporter, run 2026-
 
 ## Things that will trip you up
 
-- **Chat completions are traced through an internal Mastra call.** Each request builds a new `Agent`; when trace export is on, `createRunService` hands its `Mastra` instance to the agent runtime (`attachTracing`) and `startRun` calls the underscore-marked `agent.__registerMastra(mastra)`. It does not add the agent to the registry (`test/unit/mastra/agent.test.ts` checks that 30 requests leave zero registered agents), but it is not public API: re-run `test/unit/lifecycle/traces.test.ts` after every Mastra upgrade. Spans carry no prompt, answer, tool payload or agent instructions (`ContentRedactor` drops `input`, `output` and the `instructions` and `prompt` attributes).
+- **Chat completions are traced through an internal Mastra call.** Each request builds a new `Agent`; when trace export is on, `createRunService` hands its `Mastra` instance to the agent runtime (`attachTracing`) and `startRun` calls the underscore-marked `agent.__registerMastra(mastra)`. It does not add the agent to the registry (`test/unit/mastra/agent.test.ts` checks that 30 requests leave zero registered agents), but it is not public API (ADR 0009): re-run `test/unit/lifecycle/traces.test.ts` after every Mastra upgrade. Spans carry no prompt, answer, tool payload or agent instructions (`ContentRedactor` drops `input`, `output` and the `instructions` and `prompt` attributes).
 
 - **Mastra 1.87.0 specifics** (all verified in `test/spike/`, which is kept as executable documentation):
   - `PostgresStore.init()` does nothing when `disableInit: true`; the Postgres adapter therefore does not set it. The libSQL adapter does.

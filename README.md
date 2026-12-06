@@ -98,6 +98,15 @@ Skills follow the [Agent Skills](https://agentskills.io) standard: a folder with
 
 Sources are ingested by a background job: documents are chunked (`rag.chunking`), embedded and stored. A failed document is retried with backoff and moved to a quarantine list after `rag.ingest.maxAttempts`. The embedding model id and dimension are stored with the index. If the active embedder differs from the one the index was built with, queries are refused and `vectors` is reported degraded until `reindex` is run.
 
+### Telemetry
+
+Logs are JSON lines on stdout. Set `OTEL_EXPORTER_OTLP_ENDPOINT` (or `telemetry.otlpEndpoint`) to also send them to an OTLP/HTTP collector, together with trace spans. The endpoint is checked at start; an unreachable one exits with code 1, and a collector that fails later makes `telemetry` `degraded` without affecting requests.
+
+- **What is traced:** runs (the workflow and its steps) and chat completions (agent run, model generation, agent steps), under the service name `telemetry.serviceName` (default `configurable-agent`).
+- **What is never exported:** prompts, answers, tool arguments and results, the agent's configured instructions, credentials and credentialed URLs. Redaction happens in the process before export (`ContentRedactor` in `src/mastra/observability.ts`); there is no option to switch it off. Tool names, model identifiers, durations and error messages without stack or details are exported.
+- **Shutdown:** pending logs and spans are flushed on `SIGTERM`.
+- **Log level:** `telemetry.logLevel` is hot-reloadable and applies to stdout and to OTLP.
+
 ## API
 
 All routes need `Authorization: Bearer <token>` except `/health` and `/ready`.
@@ -168,14 +177,26 @@ npm run test:integration      # needs Docker: conformance, failure injection, cr
 ```
 
 - **Conformance** (`test/conformance`): one suite for state and one for vectors, each run against libSQL and against Postgres with pgvector in a container.
-- **Failure injection** (`test/failure`): stopping Postgres, dropping the LLM endpoints, corrupting a `SKILL.md`, supplying invalid configuration, admin commands.
+- **Failure injection and process-level checks** (`test/failure`): stopping Postgres, dropping the LLM endpoints, corrupting a `SKILL.md`, supplying invalid configuration, admin commands, the MCP endpoint serving and completing a run, and OTLP export (logs and traces, flushed on shutdown, no secrets, prompts or instructions).
 - **Crash recovery** (`test/recovery`): the process is killed in the middle of a run and the run resumes with its side effect made once.
 - **Config tests** (`test/unit/config`, `test/failure/config.test.ts`): absent, invalid and conflicting settings.
 
-CI runs all of them (`.github/workflows/ci.yml`).
+CI (`.github/workflows/ci.yml`) runs lint, typecheck, unit tests with coverage, build and the integration suites, then builds the image for `linux/amd64` and `linux/arm64`. It runs on pushes to `main` and `develop`, on pull requests and on manual dispatch (`workflow_dispatch`).
 
 Source layout: `src/core` (ports, status, resilience), `src/config`, `src/adapters/*` (one folder per port), `src/mastra` (the framework layer), `src/api` (HTTP), `src/composition` and `src/lifecycle.ts` (startup and shutdown), `src/main.ts` (CLI).
 
 ## Decisions
 
-Deviations from the original brief and other decisions are in [`docs/adr`](docs/adr).
+Deviations from the original brief and other decisions are in [`docs/adr`](docs/adr):
+
+| ADR | Decision |
+|---|---|
+| [0001](docs/adr/0001-object-storage-as-mounted-folder.md) | Object storage is ingested through a mounted folder |
+| [0003](docs/adr/0003-own-migration-lock-and-metadata-tables.md) | Own migration lock and metadata tables |
+| [0004](docs/adr/0004-idempotency-keys-in-tool-wrapper.md) | Idempotency keys in the tool wrapper |
+| [0006](docs/adr/0006-dev-tooling-and-dropped-rag-package.md) | Biome as dev tool; `@mastra/rag` not used |
+| [0007](docs/adr/0007-vectors-in-separate-sqlite-file.md) | Default vectors live in a separate SQLite file |
+| [0008](docs/adr/0008-llm-is-always-an-external-api.md) | The LLM is always an external OpenAI-compatible API |
+| [0009](docs/adr/0009-chat-traces-through-registered-agents.md) | Chat completions are traced through registered per-request agents |
+
+ADRs 0002 and 0005 described the embedded local model and were removed with it (ADR 0008).

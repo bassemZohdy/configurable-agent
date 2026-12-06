@@ -6,7 +6,9 @@ All notable changes are recorded here. Versions follow semantic versioning.
 
 ### Added
 - Chat completions now export trace spans when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Before, only runs did.
-- Trace spans no longer carry the agent's configured instructions or prompt attributes.
+- Trace spans no longer carry the agent's configured instructions or prompt attributes (ADR 0009).
+- Process-level tests for the MCP endpoint and for OTLP export; a CI-verified image build and a
+  Compose stack check are recorded in `HANDOFF.md`.
 
 ### Fixed
 - The config file watcher takes its baseline when it starts. An edit made right after startup used
